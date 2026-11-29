@@ -337,9 +337,33 @@ export default function App() {
 
   /* --------------------- toujours au moins un onglet ---------------------- */
   // (sauf sur la page d'accueil, qui attend le choix de l'utilisateur)
+  // Fermer le dernier onglet ramène à la page d'accueil (mode « page d'accueil »)
+  // s'il y a quelque chose à proposer ; sinon on rouvre un terminal.
   useEffect(() => {
-    if (booted && tabs.length === 0 && !startPage) openTab();
-  }, [booted, tabs.length, startPage, openTab]);
+    if (!booted || tabs.length > 0 || startPage) return;
+    if (settings.startupMode !== 'startPage') {
+      openTab();
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      let recents = { home: null, items: [] };
+      try {
+        recents = (await window.terma?.recents?.list()) || recents;
+      } catch (err) {
+        /* ignore */
+      }
+      if (cancelled) return;
+      if (recents.items.length > 0) {
+        setStartPage({ saved: null, recents: recents.items, home: recents.home });
+      } else {
+        openTab();
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [booted, tabs.length, startPage, settings.startupMode, openTab]);
 
   // un onglet ouvert par un autre chemin (raccourci, menu, import…) vaut choix
   useEffect(() => {
