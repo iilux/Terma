@@ -34,6 +34,7 @@ import { useUpdate } from './hooks/useUpdate.js';
 import { deserializeNode, leavesOf, makeLeaf, findLeaf } from './hooks/paneTree.js';
 import { useThemes } from './themes/useThemes.js';
 import { normalizeTheme } from './themes/themeHost.js';
+import { DEFAULT_CODE_MODE, normalizeCodeMode, codeModePayload } from './codeMode.js';
 import { DEFAULT_THEME } from './themes/builtins.js';
 import { platform, isMac, isMod, shortcut } from './platform.js';
 
@@ -63,6 +64,9 @@ const DEFAULT_SETTINGS = {
   integrations: {
     discordRpc: { enabled: false, showTabName: false },
   },
+  // Code Mode (fonctions IA) : désactivé par défaut, rien ne tourne tant
+  // qu'il est éteint. Structure dérivée de src/codeMode.js.
+  codeMode: DEFAULT_CODE_MODE,
 };
 
 /** Dernier segment d'un chemin (pour le titre d'onglet). */
@@ -85,6 +89,7 @@ function mergeSettings(savedSettings) {
   if (!STARTUP_MODES.includes(merged.startupMode)) {
     merged.startupMode = restoreSession === false ? 'blank' : DEFAULT_SETTINGS.startupMode;
   }
+  merged.codeMode = normalizeCodeMode(rest.codeMode);
   return merged;
 }
 
@@ -152,6 +157,8 @@ export default function App() {
   const [bgImageUrl, setBgImageUrl] = useState(null);
   // statut des intégrations, remonté par le main ({ 'discord-rpc': 'connected', … })
   const [integrationStatus, setIntegrationStatus] = useState({});
+  // statut des fonctionnalités Code Mode, remonté par le main ({ 'claude-notify': 'ready', … })
+  const [codeModeStatus, setCodeModeStatus] = useState({});
   // page d'accueil : { saved, recents, home } tant que l'utilisateur n'a pas choisi
   const [startPage, setStartPage] = useState(null);
 
@@ -247,6 +254,12 @@ export default function App() {
       const mergedSettings = mergeSettings(saved?.settings);
       setSettings(mergedSettings);
 
+      // Code Mode poussé AVANT d'ouvrir le moindre onglet : les messages IPC
+      // d'un renderer arrivent dans l'ordre, donc le main connaît l'état avant
+      // le premier pty:create (sinon les shells restaurés au lancement
+      // n'auraient pas l'intégration). L'effet plus bas suit les changements.
+      window.terma?.codeMode?.setState(codeModePayload(mergedSettings.codeMode));
+
       // image de fond : relue depuis son chemin (null si le fichier a disparu)
       if (mergedSettings.backgroundImage && window.terma?.background) {
         window.terma.background.load(mergedSettings.backgroundImage).then((url) => {
@@ -327,6 +340,20 @@ export default function App() {
       showTabName: !!discord.showTabName,
     });
   }, [booted, settings.integrations]);
+
+  /* ------------------------------ Code Mode ------------------------------- */
+  useEffect(() => {
+    const off = window.terma?.codeMode?.onStatus(({ id, status }) =>
+      setCodeModeStatus((prev) => ({ ...prev, [id]: status }))
+    );
+    return () => off?.();
+  }, []);
+
+  // pousse l'état activé/config vers le main (qui démarre/arrête les modules)
+  useEffect(() => {
+    if (!booted) return;
+    window.terma?.codeMode?.setState(codeModePayload(settings.codeMode));
+  }, [booted, settings.codeMode]);
 
   // presence : le nom de l'onglet actif (le main décide de l'afficher ou non)
   const activeTitle = activeTab?.title || null;
@@ -972,6 +999,7 @@ export default function App() {
         <SettingsPopover
           settings={settings}
           integrationStatus={integrationStatus}
+          codeModeStatus={codeModeStatus}
           appVersion={update.currentVersion}
           updateChecking={update.checking}
           onCheckUpdates={() => update.check({ silent: false })}

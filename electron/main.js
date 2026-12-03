@@ -6,6 +6,7 @@ const fs = require('fs');
 const os = require('os');
 const { PtyManager } = require('./pty-manager');
 const { IntegrationManager } = require('./integrations');
+const { CodeModeManager } = require('./code-mode');
 const { checkForUpdate } = require('./updater');
 
 const isDev = !app.isPackaged;
@@ -14,6 +15,7 @@ const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let ptyManager = null;
 let integrations = null;
+let codeMode = null;
 
 /* --------------------------- mode arrière-plan --------------------------- */
 // Fermer la fenêtre n'arrête pas Terma : l'app se replie dans la barre système
@@ -683,6 +685,20 @@ ipcMain.on('presence:update', (_e, payload) => {
   });
 });
 
+/* ---------------------------- IPC : Code Mode ---------------------------- */
+// Même logique que les intégrations : le renderer pousse l'état (persisté
+// chez lui), le main applique. Seule la fenêtre principale est écoutée, et
+// la charge utile est réassainie par le registre (features et options
+// booléennes connues uniquement).
+function isFromMainWindow(e) {
+  return !!mainWindow && !mainWindow.isDestroyed() && e.sender === mainWindow.webContents;
+}
+
+ipcMain.on('codeMode:setState', (e, payload) => {
+  if (!isFromMainWindow(e) || !payload || typeof payload !== 'object') return;
+  codeMode?.setState(payload);
+});
+
 /* ------------------------------- IPC : shell ----------------------------- */
 ipcMain.on('shell:openExternal', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -730,6 +746,17 @@ app.whenReady().then(() => {
       mainWindow.webContents.send('integrations:status', { id, status });
     }
   });
+  // Opt-in : le registre est créé ici mais aucun module ne démarre tant que
+  // le renderer n'a pas poussé codeMode.enabled = true.
+  codeMode = new CodeModeManager({
+    getWindow: () => mainWindow,
+    baseDir: path.join(userData(), 'code-mode'),
+    onStatus: (id, status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('codeMode:status', { id, status });
+      }
+    },
+  });
 
   createWindow();
 
@@ -755,6 +782,7 @@ app.on('before-quit', () => {
   flushRecents();
   ptyManager?.killAll();
   integrations?.disposeAll();
+  codeMode?.disposeAll();
   tray?.destroy();
   tray = null;
 });

@@ -9,8 +9,10 @@ import {
   Gamepad2,
   Moon,
   RefreshCw,
+  Sparkles,
 } from 'lucide-react';
 import { isMac } from '../platform.js';
+import { CODE_MODE_FEATURES, normalizeCodeMode } from '../codeMode.js';
 
 /** Dernier segment d'un chemin (affichage du nom de l'image de fond). */
 function fileNameOf(p) {
@@ -46,6 +48,88 @@ const STARTUP_OPTIONS = [
   },
 ];
 
+/** Interrupteur on/off au style de l'app. */
+function Toggle({ on, onToggle, label }) {
+  return (
+    <button
+      className={'toggle' + (on ? ' on' : '')}
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={onToggle}
+    >
+      <span className="toggle-knob" />
+    </button>
+  );
+}
+
+/**
+ * Section Code Mode, générée depuis CODE_MODE_FEATURES (src/codeMode.js) :
+ * ajouter une fonctionnalité n'exige aucun JSX ici.
+ */
+function CodeModeSection({ settings, status, onChange }) {
+  const codeMode = normalizeCodeMode(settings.codeMode);
+  const update = (next) => onChange({ ...settings, codeMode: next });
+  const setOption = (featureId, key, value) =>
+    update({
+      ...codeMode,
+      features: {
+        ...codeMode.features,
+        [featureId]: { ...codeMode.features[featureId], [key]: value },
+      },
+    });
+
+  return (
+    <div className="settings-section">
+      <div className="settings-section-label">Code Mode</div>
+
+      <label className="settings-row">
+        <span className="settings-row-text">
+          <Sparkles size={14} strokeWidth={1.5} />
+          Activer le Code Mode
+        </span>
+        <Toggle
+          on={codeMode.enabled}
+          label="Activer le Code Mode"
+          onToggle={() => update({ ...codeMode, enabled: !codeMode.enabled })}
+        />
+      </label>
+      <div className="settings-hint">
+        {codeMode.enabled
+          ? 'Prend effet dans les terminaux ouverts après l’activation. Tes fichiers de configuration ne sont jamais modifiés.'
+          : 'Fonctions IA optionnelles. Tant que c’est désactivé, rien ne tourne et rien n’est ajouté à tes shells.'}
+      </div>
+
+      {codeMode.enabled &&
+        CODE_MODE_FEATURES.map((feature) => {
+          const config = codeMode.features[feature.id];
+          const statusLabel = feature.statusLabels[status?.[feature.id]] || null;
+          return (
+            <div className="settings-feature" key={feature.id}>
+              <div className="settings-feature-head">{feature.label}</div>
+              <div className="settings-hint">{feature.hint}</div>
+              {feature.options
+                .filter((opt) => !opt.parent || config[opt.parent])
+                .map((opt) => (
+                  <label className="settings-row" key={opt.key}>
+                    <span className={'settings-row-text sub' + (opt.parent ? ' nested' : '')}>
+                      {opt.label}
+                    </span>
+                    <Toggle
+                      on={config[opt.key]}
+                      label={opt.label}
+                      onToggle={() => setOption(feature.id, opt.key, !config[opt.key])}
+                    />
+                  </label>
+                ))}
+              {statusLabel && <div className="settings-hint">{statusLabel}</div>}
+            </div>
+          );
+        })}
+    </div>
+  );
+}
+
 /**
  * Réglages essentiels de la session (le panneau complet arrive en Phase 6).
  * Pour l'instant : thèmes, image d'arrière-plan (optionnelle, flou réglable),
@@ -55,6 +139,7 @@ const STARTUP_OPTIONS = [
 export default function SettingsPopover({
   settings,
   integrationStatus,
+  codeModeStatus,
   appVersion,
   updateChecking,
   onChange,
@@ -191,6 +276,8 @@ export default function SettingsPopover({
             </>
           )}
         </div>
+
+        <CodeModeSection settings={settings} status={codeModeStatus} onChange={onChange} />
 
         <div className="settings-section">
           <div className="settings-section-label">Session</div>

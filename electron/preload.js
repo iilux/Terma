@@ -94,6 +94,12 @@ contextBridge.exposeInMainWorld('terma', {
     onStatus: (cb) => subscribe('integrations:status', cb),
   },
 
+  // Code Mode (fonctions IA opt-in) : { enabled, features: { [id]: config } }
+  codeMode: {
+    setState: (state) => ipcRenderer.send('codeMode:setState', state),
+    onStatus: (cb) => subscribe('codeMode:status', cb),
+  },
+
   clipboard: {
     write: (text) => ipcRenderer.send('clipboard:write', text),
     read: () => ipcRenderer.invoke('clipboard:read'),
