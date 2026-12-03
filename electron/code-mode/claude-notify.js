@@ -16,9 +16,19 @@ const { writePrivateFile, removeQuietly } = require('./hook-channel');
  * `--settings`. Claude l'ajoute à ceux de l'utilisateur (les hooks de chaque
  * source se cumulent, ils ne se remplacent pas).
  *
- * Étape 2 : génération du fichier de hooks + variable TERMA_CLAUDE_SETTINGS.
- * Réception des événements, indicateurs et notifications : étapes suivantes.
+ * Événement reçu → état du panneau :
+ *   prompt        → running  (Claude travaille)
+ *   notification  → waiting  (Claude attend une permission ou une réponse)
+ *   stop          → done     (Claude a fini de répondre)
+ *
+ * Indicateurs (renderer) et notifications système : étapes suivantes.
  */
+
+const STATE_BY_EVENT = Object.freeze({
+  prompt: 'running',
+  notification: 'waiting',
+  stop: 'done',
+});
 
 // Notification : uniquement ce qui attend vraiment une action de
 // l'utilisateur. `idle_prompt` (60 s après la fin) ferait doublon avec Stop.
@@ -73,6 +83,7 @@ class ClaudeNotifyFeature {
     this._config = { ...this.defaults };
     this._ctx = null;
     this._settingsPath = null; // claude-hooks.json, une fois écrit
+    this._panes = new Map(); // paneId -> 'running' | 'waiting' | 'done'
   }
 
   /** Ni notification ni indicateur : rien à faire, le module reste éteint. */
@@ -86,7 +97,7 @@ class ClaudeNotifyFeature {
     this._ctx = ctx;
     this._config = { ...config };
     this._setStatus(this._writeHooksFile());
-    console.info(`[code-mode] claude-notify activé (${this.status})`);
+    ctx.log(`claude-notify activé (${this.status})`);
   }
 
   deactivate() {
@@ -94,13 +105,29 @@ class ClaudeNotifyFeature {
     this.enabled = false;
     if (this._settingsPath) removeQuietly(this._settingsPath);
     this._settingsPath = null;
+    this._panes.clear();
+    this._ctx.log('claude-notify désactivé');
     this._ctx = null;
-    console.info('[code-mode] claude-notify désactivé');
     this._setStatus('off');
   }
 
   setConfig(config) {
     this._config = { ...config };
+    // après une erreur (canal tombé puis rouvert par le registre) : on réessaie
+    if (this.status !== 'ready') this._setStatus(this._writeHooksFile());
+  }
+
+  /** Événement déjà validé par le canal et le registre (panneau connu). */
+  onHookEvent(paneId, event) {
+    const state = STATE_BY_EVENT[event];
+    if (!state) return;
+    this._panes.set(paneId, state);
+    // seulement l'id (abrégé) et l'état : jamais de contenu de Claude
+    this._ctx.log(`claude-notify : ${event} → ${state} (panneau ${paneId.slice(0, 8)}…)`);
+  }
+
+  onChannelError() {
+    this._setStatus('channel-error');
   }
 
   /** Le wrapper `claude` des shells lit ce chemin (absent = pas de wrapper). */

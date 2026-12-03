@@ -30,19 +30,24 @@ const { ClaudeNotifyFeature } = require('./claude-notify');
  *   deactivate()             arrête tout et nettoie (fichiers, timers…)
  *   setConfig(config)        met à jour la config sans redémarrer
  *   getPtyEnv(paneId)        optionnel : variables TERMA_* pour un nouveau pty
+ *   onHookEvent(paneId, ev)  optionnel : événement reçu du canal local, déjà
+ *                            validé (panneau connu, `ev` ∈ hookEvents)
+ *   onChannelError(err)      optionnel : le canal local est tombé
  *   onStatus                 callback posé par le manager
  *
- * `ctx` (fourni à activate) : { getWindow, baseDir, channel }.
+ * `ctx` (fourni à activate) : { getWindow, baseDir, channel, log }.
  */
 class CodeModeManager {
   /**
    * @param {{
    *   getWindow: () => Electron.BrowserWindow | null,
    *   baseDir: string,
+   *   isKnownPane?: (paneId: string) => boolean,
    *   onStatus?: (id: string, status: string) => void,
+   *   log?: (...args: unknown[]) => void,
    * }} options
    */
-  constructor({ getWindow, baseDir, onStatus }) {
+  constructor({ getWindow, baseDir, isKnownPane, onStatus, log }) {
     // garde-fou : ce dossier est supprimé récursivement à la désactivation
     if (path.basename(baseDir) !== 'code-mode') {
       throw new Error('CodeModeManager: baseDir doit être un dossier « code-mode »');
@@ -50,8 +55,13 @@ class CodeModeManager {
     this.enabled = false;
     this.baseDir = baseDir;
     this.channel = new HookChannel(baseDir);
+    this.channel.onEvent = (paneId, event) => this._dispatch(paneId, event);
+    this.channel.onError = (err) => this._channelFailed(err);
     this._features = new Map();
-    this._ctx = Object.freeze({ getWindow, baseDir, channel: this.channel });
+    // par défaut aucun panneau n'est connu : tout événement est refusé
+    this._isKnownPane = typeof isKnownPane === 'function' ? isKnownPane : () => false;
+    const logFn = typeof log === 'function' ? log : () => {};
+    this._ctx = Object.freeze({ getWindow, baseDir, channel: this.channel, log: logFn });
     this._onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this.register(new ClaudeNotifyFeature());
   }
@@ -136,6 +146,33 @@ class CodeModeManager {
       }
     }
     return env;
+  }
+
+  /**
+   * Événement validé par le canal (format, jeton, liste fermée). Dernier
+   * filtre : le panneau doit exister côté PtyManager. Aucune donnée reçue
+   * n'est exécutée : seuls l'id et le type d'événement sont transmis.
+   */
+  _dispatch(paneId, event) {
+    if (!this.enabled || !this._isKnownPane(paneId)) return;
+    for (const feature of this._features.values()) {
+      if (
+        feature.enabled &&
+        Array.isArray(feature.hookEvents) &&
+        feature.hookEvents.includes(event) &&
+        typeof feature.onHookEvent === 'function'
+      ) {
+        feature.onHookEvent(paneId, event);
+      }
+    }
+  }
+
+  _channelFailed(err) {
+    for (const feature of this._features.values()) {
+      if (feature.enabled && typeof feature.onChannelError === 'function') {
+        feature.onChannelError(err);
+      }
+    }
   }
 
   /** Arrêt complet (quit de l'app) : chaque module actif nettoie derrière lui. */

@@ -751,6 +751,10 @@ app.whenReady().then(() => {
   codeMode = new CodeModeManager({
     getWindow: () => mainWindow,
     baseDir: path.join(userData(), 'code-mode'),
+    // dernier filtre des événements reçus : le panneau doit avoir un pty vivant
+    isKnownPane: (paneId) => !!ptyManager?.has(paneId),
+    // traces en dev uniquement (id de panneau abrégé + type d'événement)
+    log: isDev ? (...args) => console.info('[code-mode]', ...args) : undefined,
     onStatus: (id, status) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('codeMode:status', { id, status });

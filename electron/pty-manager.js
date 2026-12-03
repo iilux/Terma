@@ -387,6 +387,11 @@ class PtyManager {
     }
   }
 
+  /** Ce panneau a-t-il un pty vivant ? (Code Mode : filtre des événements reçus) */
+  has(id) {
+    return typeof id === 'string' && this.ptys.has(id);
+  }
+
   killAll() {
     for (const id of Array.from(this.ptys.keys())) this.kill(id);
   }

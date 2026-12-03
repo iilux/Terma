@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const os = require('os');
+const net = require('net');
 const path = require('path');
 const crypto = require('crypto');
 
@@ -17,10 +18,8 @@ const isWindows = process.platform === 'win32';
  * Le jeton (32 octets aléatoires) ne vit qu'en mémoire et n'est transmis aux
  * shells que par variable d'environnement. Ce qui arrive sur le canal est de
  * la donnée, jamais une commande : seuls un panneau connu et un événement de
- * la liste fermée HOOK_EVENTS sont acceptés.
- *
- * Étape 2 : identité du canal + scripts clients + commandes de hook.
- * Le serveur d'écoute arrive à l'étape 3.
+ * la liste fermée HOOK_EVENTS sont acceptés. Rien n'est jamais exécuté à
+ * partir d'un message reçu ; tout message non conforme est ignoré en silence.
  */
 
 /** Événements acceptés (liste fermée). */
@@ -30,6 +29,34 @@ const PANE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 // macOS : sun_path fait 104 octets, NUL final compris
 const SUN_PATH_MAX = 103;
+
+// Limites du serveur : une ligne valide fait au plus ~140 octets.
+const MAX_LINE_BYTES = 256;
+const CONNECTION_TIMEOUT_MS = 2000;
+const MAX_CONNECTIONS = 16;
+// garde-fou contre un client qui inonderait le canal (bien au-delà d'un usage réel)
+const RATE_WINDOW_MS = 1000;
+const RATE_MAX_EVENTS = 50;
+
+/**
+ * Analyse une ligne reçue. Renvoie { paneId, event } si elle est conforme,
+ * null sinon. Le jeton est comparé en temps constant.
+ * @param {string} line ligne sans le \n final
+ * @param {string} token jeton attendu
+ */
+function parseLine(line, token) {
+  const parts = line.split(' ');
+  if (parts.length !== 4) return null;
+  const [proto, sentToken, paneId, event] = parts;
+  if (proto !== PROTOCOL) return null;
+  if (!TOKEN_RE.test(sentToken) || !TOKEN_RE.test(token)) return null;
+  if (!crypto.timingSafeEqual(Buffer.from(sentToken, 'ascii'), Buffer.from(token, 'ascii'))) {
+    return null;
+  }
+  if (!PANE_ID_RE.test(paneId)) return null;
+  if (!HOOK_EVENTS.includes(event)) return null;
+  return { paneId, event };
+}
 
 /** Échappement shell POSIX : tout entre apostrophes. */
 function shQuote(value) {
@@ -134,20 +161,52 @@ function windowsPowerShellPath() {
   return /^[A-Za-z]:\/[^\s$`"']+$/.test(exe) ? exe : 'powershell.exe';
 }
 
+/**
+ * Socket laissé par un Terma qui a planté : supprimé avant d'écouter. Un
+ * fichier qui n'est PAS un socket n'est jamais supprimé (erreur à la place).
+ * Pas de risque de couper un autre Terma vivant : l'instance unique
+ * (requestSingleInstanceLock) garantit qu'il n'y en a pas.
+ */
+function removeStaleSocket(socketPath) {
+  let stat;
+  try {
+    stat = fs.lstatSync(socketPath);
+  } catch (err) {
+    if (err.code === 'ENOENT') return;
+    throw err;
+  }
+  if (!stat.isSocket()) {
+    throw new Error(`${socketPath} existe et n'est pas un socket : fichier laissé intact`);
+  }
+  fs.unlinkSync(socketPath);
+}
+
 class HookChannel {
   /** @param {string} baseDir dossier privé du Code Mode (userData/code-mode) */
   constructor(baseDir) {
     this.baseDir = baseDir;
-    this.running = false;
+    this.running = false; // fichiers prêts, variables transmissibles aux shells
+    this.listening = false; // serveur effectivement à l'écoute
     this.token = null;
     this.endpoint = null;
     this.clientPath = path.join(baseDir, isWindows ? 'hook-client.ps1' : 'hook-client.sh');
+
+    /** @type {((paneId: string, event: string) => void) | null} posé par le manager */
+    this.onEvent = null;
+    /** @type {((err: Error) => void) | null} posé par le manager */
+    this.onError = null;
+
+    this._server = null;
+    this._sockets = new Set();
+    this._rateWindowStart = 0;
+    this._rateCount = 0;
   }
 
   /**
-   * Prépare le canal (dossier privé, script client). Idempotent.
-   * Jeton et nom de pipe sont tirés une seule fois par lancement de Terma :
-   * désactiver puis réactiver le Code Mode ne casse pas les shells ouverts.
+   * Prépare et ouvre le canal (dossier privé, script client, serveur).
+   * Idempotent. Jeton et nom de pipe sont tirés une seule fois par lancement
+   * de Terma : désactiver puis réactiver le Code Mode ne casse pas les shells
+   * déjà ouverts.
    * @returns {boolean} false si le canal n'a pas pu être préparé
    */
   start() {
@@ -165,10 +224,12 @@ class HookChannel {
         : posixClientScript(this.endpoint);
       writePrivateFile(this.clientPath, script);
       this.running = true;
+      this._listen();
       return true;
     } catch (err) {
       console.error('[code-mode] préparation du canal impossible:', err);
       this.stop();
+      this.onError?.(err);
       return false;
     }
   }
@@ -176,7 +237,125 @@ class HookChannel {
   /** Ferme le canal et supprime ses fichiers. Idempotent. */
   stop() {
     this.running = false;
+    this._closeServer();
     removeQuietly(this.clientPath);
+  }
+
+  /* -------------------------------- serveur ------------------------------- */
+
+  _listen() {
+    if (!isWindows) removeStaleSocket(this.endpoint);
+    const server = net.createServer((sock) => this._onConnection(sock));
+    server.maxConnections = MAX_CONNECTIONS;
+    server.on('error', (err) => {
+      if (this._server !== server) return;
+      console.error('[code-mode] canal local indisponible:', err);
+      // canal fermé pour de bon : plus de variables pour les nouveaux shells
+      this.stop();
+      this.onError?.(err);
+    });
+    server.listen(this.endpoint, () => {
+      // stop() appelé avant la fin de l'ouverture : on referme aussitôt
+      if (this._server !== server) {
+        server.close();
+        return;
+      }
+      if (!isWindows) {
+        try {
+          fs.chmodSync(this.endpoint, 0o600); // en plus du dossier 0700
+        } catch (err) {
+          /* le dossier privé reste la vraie barrière */
+        }
+      }
+      this.listening = true;
+    });
+    this._server = server;
+  }
+
+  _closeServer() {
+    const server = this._server;
+    this._server = null;
+    this.listening = false;
+    if (server) {
+      try {
+        server.close(); // sur macOS, supprime aussi le fichier du socket
+      } catch (err) {
+        /* déjà fermé */
+      }
+    }
+    for (const sock of this._sockets) sock.destroy();
+    this._sockets.clear();
+    if (!isWindows && this.endpoint) {
+      try {
+        removeStaleSocket(this.endpoint);
+      } catch (err) {
+        /* pas un socket : on n'y touche pas */
+      }
+    }
+  }
+
+  /**
+   * Une connexion = une ligne. Au-delà de MAX_LINE_BYTES sans retour à la
+   * ligne, ou CONNECTION_TIMEOUT_MS après l'ouverture, la connexion est
+   * coupée. Échéance absolue et non délai d'inactivité : un client qui
+   * enverrait un octet à la fois ne peut pas garder la connexion ouverte.
+   */
+  _onConnection(sock) {
+    if (!this.running) {
+      sock.destroy();
+      return;
+    }
+    this._sockets.add(sock);
+    const deadline = setTimeout(() => sock.destroy(), CONNECTION_TIMEOUT_MS);
+    deadline.unref?.();
+    sock.on('close', () => {
+      clearTimeout(deadline);
+      this._sockets.delete(sock);
+    });
+    sock.on('error', () => {}); // 'close' suit toujours
+
+    let buf = Buffer.alloc(0);
+    let done = false;
+    sock.on('data', (chunk) => {
+      if (done) return; // tout ce qui suit la première ligne est ignoré
+      buf = Buffer.concat([buf, chunk]);
+      const nl = buf.indexOf(0x0a);
+      if (nl === -1) {
+        if (buf.length > MAX_LINE_BYTES) {
+          done = true;
+          sock.destroy();
+        }
+        return;
+      }
+      done = true;
+      sock.end();
+      if (nl > MAX_LINE_BYTES) return;
+      let line = buf.subarray(0, nl).toString('latin1');
+      if (line.endsWith('\r')) line = line.slice(0, -1);
+      this._accept(line);
+    });
+  }
+
+  /** Message conforme → transmis au manager ; tout le reste est ignoré. */
+  _accept(line) {
+    if (!this.running) return;
+    const msg = parseLine(line, this.token);
+    if (!msg || !this._rateOk()) return;
+    try {
+      this.onEvent?.(msg.paneId, msg.event);
+    } catch (err) {
+      console.error('[code-mode] traitement d’un événement impossible:', err);
+    }
+  }
+
+  _rateOk() {
+    const now = Date.now();
+    if (now - this._rateWindowStart >= RATE_WINDOW_MS) {
+      this._rateWindowStart = now;
+      this._rateCount = 0;
+    }
+    this._rateCount += 1;
+    return this._rateCount <= RATE_MAX_EVENTS;
   }
 
   /**
@@ -214,6 +393,7 @@ module.exports = {
   PROTOCOL,
   PANE_ID_RE,
   TOKEN_RE,
+  parseLine,
   ensurePrivateDir,
   writePrivateFile,
   removeQuietly,

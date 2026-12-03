@@ -55,6 +55,8 @@ export const CODE_MODE_FEATURES = [
         'Impossible de préparer l’intégration Claude Code (détails dans la console de Terma).',
       'unsupported-path':
         'Le dossier de données de Terma contient un caractère non pris en charge ($, ` ou ") : intégration Claude désactivée.',
+      'channel-error':
+        'Canal local indisponible : Terma ne peut pas recevoir les événements de Claude (détails dans la console). Désactive puis réactive le Code Mode pour réessayer.',
     },
   },
 ];
