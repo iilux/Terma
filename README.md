@@ -70,7 +70,7 @@ Limitations:
 - Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
 - Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
 - There is no fallback on the terminal bell (BEL) for other tools yet.
-- macOS: notifications need a properly signed app. Builds are signed ad-hoc (see Build), and in development `npm run dev` takes care of it (see Development). The first notification asks for permission, for "Terma" ("Electron" in development). If the system refuses notifications, Settings → Code Mode says so.
+- macOS: notifications need a properly signed app. Builds are signed ad-hoc (see Build), and in development `npm run dev` takes care of it (see Development). macOS asks for permission with a banner at the first notification (for "Terma", or "Electron" in development), not with a dialog: it is easy to miss, and in development it may not show at all if macOS already knows "Electron". If no notification appears, allow them in System Settings → Notifications. If the system refuses notifications, Settings → Code Mode says so.
 - Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
 
 Manual test procedure (macOS, and Windows with both Git Bash and PowerShell): [docs/code-mode-testing.md](docs/code-mode-testing.md).
