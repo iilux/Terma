@@ -70,7 +70,7 @@ Limitations:
 - Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
 - Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
 - There is no fallback on the terminal bell (BEL) for other tools yet.
-- macOS: the first notification asks for permission ("Electron" in development). Electron notifications need a signed app; if the system refuses them, Settings → Code Mode says so.
+- macOS: notifications need a properly signed app. In development, `npm run dev` takes care of it (see Development); the first notification then asks for permission, for "Electron". If the system refuses notifications, Settings → Code Mode says so.
 - Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
 
 Manual test procedure (macOS, and Windows with both Git Bash and PowerShell): [docs/code-mode-testing.md](docs/code-mode-testing.md).
@@ -109,6 +109,8 @@ npm run dev
 ```
 
 A custom launcher (`scripts/dev.js`) starts Vite then Electron and guarantees a clean shutdown: closing the window kills Vite and frees the port. DevTools: `F12` or `Ctrl+Shift+I`.
+
+On macOS, the launcher also signs `node_modules/electron/dist/Electron.app` ad-hoc (`codesign --force --deep --sign -`, local, no network) when it only carries the minimal linker signature the npm package ships with. Without it, macOS refuses every notification from the app (`UNErrorDomain error 1`). This happens once, and again only if npm reinstalls Electron; it is skipped while a development instance is running (restart `npm run dev`).
 
 ## Build
 

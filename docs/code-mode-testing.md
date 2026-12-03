@@ -60,7 +60,7 @@ Data folder (`<data>` below):
 
 ## 4. macOS specifics
 
-1. **Permission**: the first notification triggers macOS's permission request, for "Electron" in dev and "Terma" when packaged. If you refuse, Settings → Code Mode shows "Le système a bloqué la notification"; allow it again in System Settings → Notifications.
+1. **Signature and permission**: macOS refuses every notification from an app that only has the minimal linker signature of the npm Electron (`UNErrorDomain error 1`). The first `npm run dev` signs it ad-hoc and prints `[dev] Electron de dev signé ad-hoc…`. If a dev instance was already running, it prints that the signature is postponed: quit Terma and run `npm run dev` again. Check with `codesign -dv node_modules/electron/dist/Electron.app` → `flags=0x2(adhoc)`, without `linker-signed`. The first notification then triggers macOS's permission request for "Electron". If you refuse, Settings → Code Mode shows "Le système a refusé la notification"; allow it again in System Settings → Notifications.
 2. **Crash leftovers**: with Code Mode ON, kill the dev app hard:
    `pkill -9 -f "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"`
    The socket `<data>/code-mode/hook.sock` is left behind. In any terminal:

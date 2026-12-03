@@ -60,7 +60,7 @@ export const CODE_MODE_FEATURES = [
       'channel-error':
         'Canal local indisponible : Terma ne peut pas recevoir les événements de Claude (détails dans la console). Désactive puis réactive le Code Mode pour réessayer.',
       'notify-failed':
-        'Le système a bloqué la notification : autorise Terma dans les réglages de notifications du système (en développement, l’app s’appelle « Electron »).',
+        'Le système a refusé la notification. macOS : l’app doit être signée (npm run dev s’en charge en développement) et autorisée dans Réglages Système › Notifications. Windows en développement : épingle electron.exe au menu Démarrer. Détails : README › Code Mode.',
       'notify-unsupported':
         'Notifications système indisponibles sur ce système. L’indicateur dans les onglets reste actif.',
     },
