@@ -757,6 +757,8 @@ app.whenReady().then(() => {
       }
     },
   });
+  // Variables TERMA_* des nouveaux shells : {} tant que le Code Mode est éteint
+  ptyManager.setEnvProvider((paneId) => codeMode.getPtyEnv(paneId));
 
   createWindow();
 

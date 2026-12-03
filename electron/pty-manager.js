@@ -10,6 +10,58 @@ const isWindows = process.platform === 'win32';
 const ESC = String.fromCharCode(27); // ESC \x1b
 const BEL = String.fromCharCode(7);  // BEL \x07
 
+/*
+ * Code Mode (opt-in) : wrapper `claude` qui ajoute les hooks générés par
+ * Terma via `--settings`, sans toucher aux réglages Claude de l'utilisateur
+ * (Claude cumule les hooks de toutes les sources). Ces blocs sont présents
+ * dans les intégrations mais INERTES tant que TERMA_CLAUDE_SETTINGS est
+ * absent, c'est-à-dire tant que le Code Mode est éteint : aucune fonction
+ * n'est alors définie. Ils ne remplacent jamais un alias ou une fonction
+ * `claude` de l'utilisateur, et s'effacent devant un `--settings` explicite
+ * ou un fichier de hooks disparu (Code Mode désactivé depuis).
+ */
+const POWERSHELL_CLAUDE_WRAPPER = [
+  '  # Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
+  '  if ($env:TERMA_CLAUDE_SETTINGS -and -not (Test-Path Alias:claude) -and -not (Test-Path Function:claude)) {',
+  '    function global:claude {',
+  '      $real = Get-Command -Name claude -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1',
+  '      if (-not $real) {',
+  '        Write-Error "claude : commande introuvable dans le PATH"',
+  '        return',
+  '      }',
+  "      $own = @($args | Where-Object { \"$_\" -eq '--settings' -or \"$_\" -like '--settings=*' }).Count -gt 0",
+  '      $file = $env:TERMA_CLAUDE_SETTINGS',
+  '      if (-not $own -and $file -and (Test-Path -LiteralPath $file)) {',
+  '        & $real.Source --settings $file @args',
+  '      } else {',
+  '        & $real.Source @args',
+  '      }',
+  '    }',
+  '  }',
+];
+
+// zsh et bash (y compris le bash 3.2 de macOS) : même syntaxe.
+const POSIX_CLAUDE_WRAPPER = [
+  '',
+  '# Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
+  'if [ -n "${TERMA_CLAUDE_SETTINGS:-}" ] && ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then',
+  '  function claude {',
+  '    local _terma_arg',
+  '    for _terma_arg in "$@"; do',
+  '      case "$_terma_arg" in',
+  '        --settings|--settings=*) command claude "$@"; return ;;',
+  '      esac',
+  '    done',
+  '    if [ -f "${TERMA_CLAUDE_SETTINGS:-}" ]; then',
+  '      command claude --settings "$TERMA_CLAUDE_SETTINGS" "$@"',
+  '    else',
+  '      command claude "$@"',
+  '    fi',
+  '  }',
+  'fi',
+  '',
+].join('\n');
+
 /**
  * Intégration shell PowerShell : on injecte une fonction `prompt` qui émet une
  * séquence OSC 7 (file://<cwd>) à chaque affichage du prompt. C'est ainsi que
@@ -28,6 +80,7 @@ const POWERSHELL_INTEGRATION = [
   '    }',
   '    if ($global:__termaOrigPrompt) { & $global:__termaOrigPrompt } else { "PS $((Get-Location).Path)> " }',
   '  }',
+  ...POWERSHELL_CLAUDE_WRAPPER,
   '}',
 ].join('\n');
 
@@ -70,7 +123,8 @@ const ZSH_SHIM_ZSHRC_HOOK = [
   'if [[ "$HISTFILE" == "$_terma_zdotdir/.zsh_history" ]]; then',
   '  HISTFILE="${_TERMA_USER_ZDOTDIR:-$HOME}/.zsh_history"',
   'fi',
-  '',
+  // après le .zshrc de l'utilisateur : ses alias/fonctions `claude` sont connus
+  POSIX_CLAUDE_WRAPPER,
   '# Fin du démarrage piloté par Terma : on rend son ZDOTDIR à l’utilisateur.',
   'if [[ -n "$_TERMA_USER_ZDOTDIR" && "$_TERMA_USER_ZDOTDIR" != "$HOME" ]]; then',
   '  ZDOTDIR="$_TERMA_USER_ZDOTDIR"',
@@ -95,7 +149,7 @@ const BASH_INTEGRATION = [
   '__terma_report_cwd() { printf \'\\033]7;file://%s%s\\033\\\\\' "${HOSTNAME:-}" "$PWD"; }',
   'PROMPT_COMMAND="__terma_report_cwd${PROMPT_COMMAND:+; $PROMPT_COMMAND}"',
   '__terma_report_cwd',
-  '',
+  POSIX_CLAUDE_WRAPPER,
 ].join('\n');
 
 /** Détecte le shell par défaut de l'OS (PowerShell sur Windows, sinon $SHELL). */
@@ -155,7 +209,36 @@ class PtyManager {
     this.integrationScriptPath = null; // PowerShell (.ps1)
     this.bashRcPath = null; // bash (--rcfile)
     this.zshDotDir = null; // zsh (ZDOTDIR de shims)
+    this._envProvider = null; // (paneId) => { TERMA_*: string } — Code Mode
     this._writeIntegrationScripts(integrationDir);
+  }
+
+  /**
+   * Variables TERMA_* à ajouter aux nouveaux ptys (Code Mode). Le fournisseur
+   * renvoie {} tant que le Code Mode est éteint.
+   * @param {(paneId: string) => Record<string, string>} provider
+   */
+  setEnvProvider(provider) {
+    this._envProvider = typeof provider === 'function' ? provider : null;
+  }
+
+  /** Variables du fournisseur, revalidées : TERMA_* et chaînes sans NUL uniquement. */
+  _extraEnv(id) {
+    if (!this._envProvider) return {};
+    let extra;
+    try {
+      extra = this._envProvider(id) || {};
+    } catch (err) {
+      console.error('[pty] variables Code Mode indisponibles:', err);
+      return {};
+    }
+    const out = {};
+    for (const [key, value] of Object.entries(extra)) {
+      if (/^TERMA_[A-Z0-9_]+$/.test(key) && typeof value === 'string' && !value.includes('\0')) {
+        out[key] = value;
+      }
+    }
+    return out;
   }
 
   _writeIntegrationScripts(dir) {
@@ -224,6 +307,14 @@ class PtyManager {
     const cwd = opts.cwd && fs.existsSync(opts.cwd) ? opts.cwd : os.homedir();
 
     const env = { ...process.env, TERM: 'xterm-256color' };
+    // Terma lancé depuis un terminal Terma (ex. `npm run dev`) : ne jamais
+    // propager les variables Code Mode du Terma parent (autre panneau, autre
+    // jeton, et injectées même Code Mode éteint).
+    for (const key of Object.keys(env)) {
+      // (insensible à la casse : les noms de variables le sont sous Windows)
+      if (/^TERMA_/i.test(key)) delete env[key];
+    }
+    Object.assign(env, this._extraEnv(id));
     if (!isWindows) {
       // Une app GUI n'hérite pas toujours d'une locale : sans LANG, vim/less &
       // co retombent en ASCII. On ne touche pas à une valeur existante.

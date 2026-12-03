@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+const { HookChannel, PANE_ID_RE } = require('./hook-channel');
 const { ClaudeNotifyFeature } = require('./claude-notify');
 
 /**
@@ -11,21 +14,25 @@ const { ClaudeNotifyFeature } = require('./claude-notify');
  * dans session.json) et les pousse ici via IPC ; le main ne stocke rien.
  *
  * Tout est opt-in : tant que Code Mode est désactivé, aucun module n'est
- * actif, donc rien ne tourne et rien n'est injecté dans les shells.
+ * actif, le canal local est fermé, le dossier de travail n'existe pas et
+ * getPtyEnv() ne renvoie rien (aucune variable injectée dans les shells).
  *
  * Contrat d'une fonctionnalité :
  *   id, name                 identité (l'id est aussi la clé côté réglages)
  *   defaults                 options booléennes et leurs valeurs par défaut
  *   enabled, status          état courant, lisible à tout moment
+ *   hookEvents               optionnel : événements du canal local utilisés
+ *                            (le canal n'est ouvert que si une feature
+ *                            active en déclare)
  *   shouldRun(config)        optionnel : false = inutile de tourner avec
  *                            cette config (ex. toutes les sorties coupées)
  *   activate(config, ctx)    démarre la fonctionnalité
  *   deactivate()             arrête tout et nettoie (fichiers, timers…)
  *   setConfig(config)        met à jour la config sans redémarrer
+ *   getPtyEnv(paneId)        optionnel : variables TERMA_* pour un nouveau pty
  *   onStatus                 callback posé par le manager
  *
- * `ctx` (fourni à activate) : { getWindow, baseDir } — baseDir est le
- * dossier de travail réservé au Code Mode (userData/code-mode).
+ * `ctx` (fourni à activate) : { getWindow, baseDir, channel }.
  */
 class CodeModeManager {
   /**
@@ -36,9 +43,15 @@ class CodeModeManager {
    * }} options
    */
   constructor({ getWindow, baseDir, onStatus }) {
+    // garde-fou : ce dossier est supprimé récursivement à la désactivation
+    if (path.basename(baseDir) !== 'code-mode') {
+      throw new Error('CodeModeManager: baseDir doit être un dossier « code-mode »');
+    }
     this.enabled = false;
+    this.baseDir = baseDir;
+    this.channel = new HookChannel(baseDir);
     this._features = new Map();
-    this._ctx = Object.freeze({ getWindow, baseDir });
+    this._ctx = Object.freeze({ getWindow, baseDir, channel: this.channel });
     this._onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this.register(new ClaudeNotifyFeature());
   }
@@ -62,6 +75,8 @@ class CodeModeManager {
         : {};
     this.enabled = enabled;
 
+    // ce que chaque feature doit faire avec cette charge utile
+    const plan = [];
     for (const feature of this._features.values()) {
       const raw = Object.prototype.hasOwnProperty.call(configs, feature.id)
         ? configs[feature.id]
@@ -70,7 +85,16 @@ class CodeModeManager {
       const wanted =
         enabled &&
         (typeof feature.shouldRun === 'function' ? feature.shouldRun(config) : true);
+      plan.push({ feature, config, wanted });
+    }
 
+    // le canal s'ouvre avant d'activer qui en a besoin…
+    const needChannel = plan.some(
+      ({ feature, wanted }) => wanted && Array.isArray(feature.hookEvents) && feature.hookEvents.length > 0
+    );
+    if (needChannel) this.channel.start();
+
+    for (const { feature, config, wanted } of plan) {
       if (!wanted) {
         if (feature.enabled) feature.deactivate();
       } else if (feature.enabled) {
@@ -79,6 +103,39 @@ class CodeModeManager {
         feature.activate(config, this._ctx);
       }
     }
+
+    // … et se ferme une fois que plus personne ne l'utilise
+    if (!needChannel) this.channel.stop();
+    // plus aucune feature active (Code Mode éteint ou toutes ses sorties
+    // coupées) : rien de généré ne doit traîner, restes d'un crash compris
+    if (!plan.some(({ wanted }) => wanted)) this._removeWorkDir();
+  }
+
+  /**
+   * Variables d'environnement d'un nouveau pty. Vide tant que le Code Mode
+   * est éteint ou que le canal n'a pas pu être préparé.
+   * @param {string} paneId
+   * @returns {Record<string, string>}
+   */
+  getPtyEnv(paneId) {
+    if (!this.enabled || !this.channel.running) return {};
+    if (typeof paneId !== 'string' || !PANE_ID_RE.test(paneId)) return {};
+
+    const env = {
+      TERMA_PANE_ID: paneId,
+      TERMA_CODE_MODE_TOKEN: this.channel.token,
+    };
+    for (const feature of this._features.values()) {
+      if (!feature.enabled || typeof feature.getPtyEnv !== 'function') continue;
+      const extra = feature.getPtyEnv(paneId) || {};
+      for (const [key, value] of Object.entries(extra)) {
+        // une feature ne peut ajouter que des variables TERMA_*
+        if (/^TERMA_[A-Z0-9_]+$/.test(key) && typeof value === 'string' && !value.includes('\0')) {
+          env[key] = value;
+        }
+      }
+    }
+    return env;
   }
 
   /** Arrêt complet (quit de l'app) : chaque module actif nettoie derrière lui. */
@@ -86,6 +143,17 @@ class CodeModeManager {
     this.enabled = false;
     for (const feature of this._features.values()) {
       if (feature.enabled) feature.deactivate();
+    }
+    this.channel.stop();
+    this._removeWorkDir();
+  }
+
+  /** Code Mode éteint : plus aucun fichier généré ne doit traîner. */
+  _removeWorkDir() {
+    try {
+      fs.rmSync(this.baseDir, { recursive: true, force: true });
+    } catch (err) {
+      console.error('[code-mode] nettoyage du dossier impossible:', err);
     }
   }
 }

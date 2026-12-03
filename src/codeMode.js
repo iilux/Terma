@@ -50,7 +50,12 @@ export const CODE_MODE_FEATURES = [
       },
     ],
     // statuts remontés par le module main → message affiché sous la feature
-    statusLabels: {},
+    statusLabels: {
+      error:
+        'Impossible de préparer l’intégration Claude Code (détails dans la console de Terma).',
+      'unsupported-path':
+        'Le dossier de données de Terma contient un caractère non pris en charge ($, ` ou ") : intégration Claude désactivée.',
+    },
   },
 ];
 
