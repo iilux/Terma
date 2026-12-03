@@ -24,6 +24,7 @@ Terma is a minimal, customizable terminal emulator: tabs, split panes, declarati
 - **Search** in the scrollback buffer (`Ctrl+Shift+F`), clickable links, copy/paste.
 - **WebGL rendering** via xterm.js for smooth scrolling.
 - **Integrations (opt-in)** — optional modules, all disabled by default. First one: Discord Rich Presence (see below).
+- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. First one: know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification (see below).
 - **Update check** — once a day at most, Terma reads the latest published version from its own `main` branch and offers a download link. It never downloads or installs anything by itself, and the check can be turned off in Settings.
 
 ## Integrations
@@ -39,6 +40,40 @@ To make it work on your build:
 1. Create an application on the [Discord Developer Portal](https://discord.com/developers/applications) named `Terma`.
 2. Copy its **Application ID** into `DISCORD_APP_ID` in `electron/integrations/discord-rpc.js` (this ID is public by design, safe to commit).
 3. Optional: upload an art asset named `terma` (Rich Presence → Art Assets) to display the logo.
+
+## Code Mode
+
+Code Mode groups optional features for working with AI coding agents. Each feature is one self-contained module in `electron/code-mode/`, registered in `electron/code-mode/index.js`, plus one entry in `src/codeMode.js` that drives the settings UI. It is **off by default**: until you enable it in Settings → Code Mode, nothing runs, no local channel is opened and nothing is added to your shells.
+
+### Claude Code: finished / waiting for you
+
+- **Indicator**: a dot on the tab, and in the pane's corner when the tab is split. A filled dot means Claude has finished, a pulsing halo means it is waiting for you (permission or question), a small ring means it is working. It clears as soon as you come back to the pane.
+- **Native notification**: "Claude a terminé" or "Claude attend ta réponse", with the tab name and folder (this can be hidden). Sent only while Terma is in the background unless you ask otherwise, and at most one per pane until you come back to it. Simultaneous events are grouped. Clicking it brings Terma back on that tab and pane. Optional sound; Dock badge on macOS, taskbar flash on Windows.
+
+How it works (your own configuration files are never modified):
+
+1. Terma writes `claude-hooks.json` in `<data>/code-mode/` (`<data>` is Terma's user data folder: `%APPDATA%\terma` on Windows, `~/Library/Application Support/terma` on macOS) with Claude Code hooks for `Stop`, `Notification` (permission and input dialogs only), `PreToolUse` (`AskUserQuestion` only) and `UserPromptSubmit`. They run asynchronously, always exit 0 and print nothing, so they can never block a prompt or a tool.
+2. Shells opened by Terma (zsh, bash, PowerShell) get a `claude` wrapper function that adds `--settings <that file>`; Claude Code merges it with your own settings. The wrapper steps aside if you already have a `claude` alias or function, or pass `--settings` yourself.
+3. Each new shell gets `TERMA_PANE_ID`, `TERMA_CODE_MODE_TOKEN` and `TERMA_CLAUDE_SETTINGS`.
+4. A hook sends a single line over a strictly local channel: protocol version, a random per-launch token, the pane id, and the event (`stop`, `notification` or `prompt`). **No prompt or response content is ever sent.**
+   - macOS: Unix socket (mode 0600, in a 0700 folder), client `/bin/sh` + `nc`.
+   - Windows: named pipe with a random name per launch, client Windows PowerShell.
+   - No TCP port is opened, and the client has a hard 2 s timeout.
+5. Terma checks the token in constant time and accepts only those three events, for panes it owns. Message size and rate are capped, and nothing received is ever executed.
+
+Turning Code Mode off deletes `<data>/code-mode/` and closes the channel, the notifications and the badge. A socket left behind by a crash is removed at the next start.
+
+Limitations:
+
+- Only `claude` started from a shell that Terma opened *after* Code Mode was enabled is covered. Not covered: cmd.exe, SSH sessions, scripts, or the binary called by its full path.
+- Your own `claude` alias or function takes precedence: Terma never overrides it.
+- Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
+- Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
+- There is no fallback on the terminal bell (BEL) for other tools yet.
+- macOS: the first notification asks for permission ("Electron" in development). Electron notifications need a signed app; if the system refuses them, Settings → Code Mode says so.
+- Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
+
+Manual test procedure (macOS, and Windows with both Git Bash and PowerShell): [docs/code-mode-testing.md](docs/code-mode-testing.md).
 
 ## Tech stack
 
@@ -125,12 +160,15 @@ The app menu also differs per platform: on Windows/Linux it opens from the Terma
 
 ```
 electron/          Main process (main, preload, pty-manager, updater)
+  code-mode/       Code Mode registry, local hook channel, Claude Code notifications
+  integrations/    Opt-in integrations (Discord Rich Presence)
 src/
   components/      React components (TitleBar, TabBar, PaneArea, TerminalView…)
   hooks/           useTabs, useSession, useUpdate, paneTree
   themes/          Built-in themes + theme host (whitelist)
   styles/          global.css
 scripts/           dev.js (launcher), generate-icons.js
+docs/              Manual test procedures
 build/             icon.svg → icon.png / icon.ico
 latest.json        Update manifest read from the main branch (see Releasing)
 ```

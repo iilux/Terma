@@ -1,0 +1,107 @@
+# Code Mode — manual test procedure
+
+How to check the Claude Code integration (`claude-notify`) by hand on macOS and Windows. The protocol, the hook clients and the main-process logic are also covered by automated scripts; this procedure checks what only a real machine can: shells, Claude Code itself, the UI and the OS notifications.
+
+Data folder (`<data>` below):
+
+- macOS: `~/Library/Application Support/terma`
+- Windows: `%APPDATA%\terma`
+
+## 0. Setup (both OS)
+
+1. `npm run dev`. The `[code-mode]` lines below appear in that terminal (dev only).
+2. Settings → **Code Mode** → enable. Default sub-options: notification ON, tab name ON, sound OFF, notify when focused OFF, indicator ON.
+3. Open a **new** tab: shells opened before enabling Code Mode do not get the integration.
+4. Check the shell side:
+   - zsh / bash: `type claude` → "claude is a shell function"; `echo $TERMA_PANE_ID` → a UUID.
+   - PowerShell: `Get-Command claude` → CommandType `Function`; `$env:TERMA_PANE_ID` → a UUID.
+5. Run `claude`, then `/hooks`: Terma's hooks are listed under `Stop`, `Notification`, `PreToolUse` (matcher `AskUserQuestion`) and `UserPromptSubmit`, next to your own hooks, which are left untouched.
+
+## 1. States and indicator (both OS)
+
+| # | Action | Expected |
+|---|---|---|
+| 1.1 | Ask Claude something, switch to another tab while it works | Console: `prompt → running`. Claude's tab shows a small hollow ring. |
+| 1.2 | Wait for the answer, still on the other tab | Console: `stop → done`. The ring becomes a filled dot (theme accent). |
+| 1.3 | Go back to Claude's tab | The dot disappears. |
+| 1.4 | Ask: "Use the AskUserQuestion tool to ask me to pick a color", switch tab | Console: `notification → waiting`. Pulsing dot, clearly different from 1.2. |
+| 1.5 | Go back and answer | Ring (Claude resumes), then `done` when it finishes. |
+| 1.6 | `claude --permission-mode manual`, ask "run `touch /tmp/terma-test`" (Windows: `New-Item $env:TEMP\terma-test`), switch tab, do not answer | After a few seconds (Claude Code sends this notification itself): `notification → waiting`. Answer, then delete the file. |
+| 1.7 | Split a tab, run Claude in one pane, click the other pane, ask from Claude's pane then click away | Dot in the corner of Claude's pane and on the tab; clicking or typing in that pane clears it. |
+| 1.8 | Ask something long, press Esc, then quit Claude (`/exit` or Ctrl+C twice) | Esc does not fire `Stop` (known): the ring stays until the shell prompt comes back, then disappears. |
+| 1.9 | macOS: System Settings → Accessibility → Display → Reduce motion ON | The waiting dot stops pulsing but keeps a static halo. |
+| 1.10 | Settings: indicator OFF | No dot anywhere; notifications still work. |
+
+## 2. Notifications (both OS)
+
+| # | Action | Expected |
+|---|---|---|
+| 2.1 | Ask Claude something short, click another application before it answers | Notification "Claude a terminé", body `<tab name> — <folder>` (`~` for home). Console: `notification « Claude a terminé » (1 panneau(x))`. |
+| 2.2 | Click the notification | Terma comes back (even if minimized or hidden in the tray) on that tab and pane; its dot clears. The notification leaves the notification center. |
+| 2.3 | Same as 2.1, with Terma in front but Claude in another tab | No notification (option OFF), only the tab dot. |
+| 2.4 | Option "Notifier même si Terma est au premier plan" ON, redo 2.3 | Notification. Never for the pane you are looking at. |
+| 2.5 | Two tabs with Claude, send a short prompt to both, quickly click another app | A single notification: "Dans 2 terminaux : A, B". |
+| 2.6 | Permission prompt (1.6) with Terma in the background | "Claude attend ta réponse". |
+| 2.7 | Option "Nom de l’onglet et dossier" OFF | Body "Dans un terminal Terma" (or "Dans N terminaux"): no tab name, no folder. |
+| 2.8 | Option "Son" ON | The notification plays the system sound (silent otherwise). |
+| 2.9 | Notifications OFF | Nothing is sent; the indicator keeps working. |
+| 2.10 | macOS, Terma in the background | Dock badge with the number of panes waiting; cleared when Terma gets focus. |
+| 2.11 | Windows, Terma in the background | The taskbar button flashes; stops when Terma gets focus. |
+
+## 3. Robustness and cleanup (both OS)
+
+| # | Action | Expected |
+|---|---|---|
+| 3.1 | Turn Code Mode OFF | Dots disappear, open notifications and the badge are removed, `<data>/code-mode` no longer exists. |
+| 3.2 | In a tab opened *before* 3.1, run `claude` and ask something | Claude works normally: no error, nothing printed by the hooks (the wrapper sees the settings file is gone and does not pass it). |
+| 3.3 | New tab after 3.1 | `type claude` / `Get-Command claude` → the real binary, no `TERMA_*` variable. |
+| 3.4 | Re-enable Code Mode, new tab | Everything works again (sections 1 and 2). |
+| 3.5 | Your own `claude` alias (e.g. `alias claude='claude --verbose'` in your rc), new tab | Terma does not override it: `type claude` shows your alias and no Terma hooks run. Remove the alias afterwards. |
+
+## 4. macOS specifics
+
+1. **Permission**: the first notification triggers macOS's permission request, for "Electron" in dev and "Terma" when packaged. If you refuse, Settings → Code Mode shows "Le système a bloqué la notification"; allow it again in System Settings → Notifications.
+2. **Crash leftovers**: with Code Mode ON, kill the dev app hard:
+   `pkill -9 -f "node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"`
+   The socket `<data>/code-mode/hook.sock` is left behind. In any terminal:
+   ```sh
+   TERMA_PANE_ID=test TERMA_CODE_MODE_TOKEN=$(printf '0%.0s' $(seq 64)) \
+     /bin/sh ~/Library/Application\ Support/terma/code-mode/hook-client.sh stop; echo "exit=$?"
+   ```
+   → `exit=0`, nothing else, immediately. Then `npm run dev` again: the stale socket is removed and Code Mode works (section 1).
+3. **Packaged build**: `npm run dist`, install the arm64 DMG, redo 0, 2.1 and 2.2. Then run **`npm run rebuild`**, otherwise `npm run dev` fails with `posix_spawnp failed` (dist rebuilds node-pty for x64).
+4. **x64 build** (unsigned): on an Intel Mac, or under Rosetta, redo 2.1. Electron notifications need a signed app: if Settings shows "Le système a bloqué la notification", the x64 build needs an ad-hoc signature (`identity: "-"`), which goes in a separate commit.
+
+## 5. Windows specifics
+
+Run sections 0 to 3 in the default PowerShell tab. Then check that the hook command works **both through Git Bash and through PowerShell**. Claude Code runs hooks with Git Bash when Git for Windows is installed, and with PowerShell otherwise.
+
+1. **Toasts in dev**: Windows only shows toasts for a known AppUserModelID. In dev, Terma uses the Electron exe: right-click `node_modules\electron\dist\electron.exe` → *Pin to Start*, then restart `npm run dev`. The installed app (NSIS) works without this step.
+2. **PowerShell**: in a Terma tab opened after enabling Code Mode:
+   ```powershell
+   $cmd = node -p "require(process.env.TERMA_CLAUDE_SETTINGS).hooks.Stop[0].hooks[0].command"
+   $cmd                                    # C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe -NoProfile ... "try { ... } catch {}; exit 0"
+   Invoke-Expression $cmd; "exit=$LASTEXITCODE"
+   ```
+   → `exit=0`, nothing else printed; console: `stop → done (panneau xxxxxxxx…)`.
+3. **Git Bash**: from that same tab (so the `TERMA_*` variables are inherited):
+   ```powershell
+   & "$env:ProgramFiles\Git\bin\bash.exe"
+   ```
+   then, in bash:
+   ```sh
+   cmd="$(node -p 'require(process.env.TERMA_CLAUDE_SETTINGS).hooks.Stop[0].hooks[0].command')"
+   bash -c "$cmd"; echo "exit=$?"
+   TERMA_CODE_MODE_TOKEN=bad bash -c "$cmd"; echo "exit=$?"
+   exit
+   ```
+   → `exit=0` twice, nothing else printed; the console shows `stop → done` for the first call only (wrong token ignored).
+4. **End to end**: run `claude` in a Terma tab and redo 1.1, 1.2 and 2.1. Do it once with Git for Windows installed (hooks through Git Bash), and once on a machine or account without it if you have one (hooks through PowerShell).
+5. **Crash leftovers**: with Code Mode ON, end Terma (dev: the `electron.exe` processes) from Task Manager. The client script stays but the pipe is gone. In a normal PowerShell window:
+   ```powershell
+   $env:TERMA_PANE_ID = 'test'; $env:TERMA_CODE_MODE_TOKEN = '0' * 64
+   Measure-Command { powershell -NoProfile -ExecutionPolicy Bypass -File "$env:APPDATA\terma\code-mode\hook-client.ps1" stop } | Select-Object TotalSeconds
+   "exit=$LASTEXITCODE"
+   ```
+   → about 2 s at most, `exit=0`, nothing else printed. Relaunch Terma: a new random pipe name, everything works.
+6. **Packaged build**: `npm run dist`, install `release\Terma Setup x.y.z.exe`, redo 0, 2.1, 2.2 and 2.11 (no pinning needed: the installer creates the Start menu shortcut with the `com.terma.app` id).
