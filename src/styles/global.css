@@ -340,6 +340,50 @@ button:focus {
   color: var(--text-bright);
 }
 
+/* Code Mode : état de Claude dans l'onglet / le panneau.
+   done = point plein ; waiting = point plein + halo qui pulse (halo fixe si
+   les animations sont réduites) ; running = petit cercle creux. */
+.cm-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.cm-dot.done {
+  background: var(--accent);
+}
+.cm-dot.waiting {
+  background: var(--accent);
+  animation: cm-pulse 1.6s ease-out infinite;
+}
+.cm-dot.running {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+}
+@keyframes cm-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-dot.waiting {
+    animation: none;
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+}
+/* dans le coin d'un panneau (onglet divisé) */
+.cm-dot.pane-indicator {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  z-index: 5;
+  pointer-events: none;
+}
+
 .tab-add {
   flex: none;
   width: 28px;
@@ -576,11 +620,14 @@ body.pane-resizing .xterm {
 
 .settings-popover {
   width: 322px;
+  /* la fenêtre peut descendre à 380 px de haut : le contenu défile */
+  max-height: calc(100vh - var(--titlebar-h) - 16px);
+  overflow-x: hidden;
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 12px;
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
-  overflow: hidden;
 }
 
 .settings-header {
@@ -666,6 +713,26 @@ body.pane-resizing .xterm {
   padding-left: 22px;
   font-size: 11px;
   color: var(--text-faint);
+}
+
+/* Code Mode : une fonctionnalité = un petit bloc titré, ses options en
+   retrait ; une option dépendante (parent) est indentée d'un cran de plus */
+.settings-feature {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+}
+.settings-feature-head {
+  padding-left: 22px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+.settings-feature .settings-hint {
+  margin-bottom: 2px;
+}
+.settings-row-text.sub.nested {
+  padding-left: 36px;
 }
 
 .settings-footer {

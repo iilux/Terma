@@ -1,11 +1,24 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, clipboard, shell, dialog } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Notification,
+  Tray,
+  nativeImage,
+  clipboard,
+  shell,
+  dialog,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { PtyManager } = require('./pty-manager');
 const { IntegrationManager } = require('./integrations');
+const { CodeModeManager } = require('./code-mode');
+const { SystemNotifier } = require('./code-mode/notifier');
 const { checkForUpdate } = require('./updater');
 
 const isDev = !app.isPackaged;
@@ -14,6 +27,7 @@ const isMac = process.platform === 'darwin';
 let mainWindow = null;
 let ptyManager = null;
 let integrations = null;
+let codeMode = null;
 
 /* --------------------------- mode arrière-plan --------------------------- */
 // Fermer la fenêtre n'arrête pas Terma : l'app se replie dans la barre système
@@ -123,6 +137,9 @@ function createWindow() {
   };
   mainWindow.on('maximize', sendMaxState);
   mainWindow.on('unmaximize', sendMaxState);
+
+  // Code Mode : retour dans Terma → badge du Dock effacé, clignotement arrêté
+  mainWindow.on('focus', () => codeMode?.windowFocused());
 
   // Mode arrière-plan : le X ne ferme pas, il replie (fenêtre cachée, renderer
   // et ptys intacts). Sur Windows le repli va dans la barre système ; sur macOS
@@ -683,6 +700,30 @@ ipcMain.on('presence:update', (_e, payload) => {
   });
 });
 
+/* ---------------------------- IPC : Code Mode ---------------------------- */
+// Même logique que les intégrations : le renderer pousse l'état (persisté
+// chez lui), le main applique. Seule la fenêtre principale est écoutée, et
+// la charge utile est réassainie par le registre (features et options
+// booléennes connues uniquement).
+function isFromMainWindow(e) {
+  return !!mainWindow && !mainWindow.isDestroyed() && e.sender === mainWindow.webContents;
+}
+
+ipcMain.on('codeMode:setState', (e, payload) => {
+  if (!isFromMainWindow(e) || !payload || typeof payload !== 'object') return;
+  codeMode?.setState(payload);
+});
+// l'utilisateur est revenu sur un panneau (focus ou frappe) : id validé par le registre
+ipcMain.on('codeMode:ack', (e, paneId) => {
+  if (!isFromMainWindow(e) || typeof paneId !== 'string') return;
+  codeMode?.ack(paneId);
+});
+// panneau actif + nom d'onglet et dossier par panneau (texte des notifications)
+ipcMain.on('codeMode:context', (e, payload) => {
+  if (!isFromMainWindow(e) || !payload || typeof payload !== 'object') return;
+  codeMode?.setUiContext(payload);
+});
+
 /* ------------------------------- IPC : shell ----------------------------- */
 ipcMain.on('shell:openExternal', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -699,10 +740,15 @@ ipcMain.handle('update:check', () => checkForUpdate());
 
 /* ------------------------------ App lifecycle ---------------------------- */
 app.whenReady().then(() => {
-  // Windows associe l'icône de la barre des tâches / du tray à l'AppUserModelID.
-  // Sans lui, Windows retombe sur l'icône générique. Doit valoir l'appId
-  // d'electron-builder (electron-builder.yml → appId).
-  if (process.platform === 'win32') app.setAppUserModelId('com.terma.app');
+  // Windows associe l'icône de la barre des tâches / du tray et les
+  // notifications à l'AppUserModelID. Version installée : l'appId
+  // d'electron-builder (electron-builder.yml → appId), que l'installateur NSIS
+  // pose sur le raccourci du menu Démarrer. En dev, aucun raccourci ne porte
+  // cet id : Windows n'affiche les notifications que pour l'exe d'Electron
+  // épinglé au menu Démarrer (cf. README, Code Mode), d'où process.execPath.
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(isDev ? process.execPath : 'com.terma.app');
+  }
 
   // Aucun menu OS natif sur Windows/Linux (contrainte : zéro élément natif
   // visible), où le menu de l'app s'ouvre depuis le logo de la titlebar.
@@ -730,6 +776,34 @@ app.whenReady().then(() => {
       mainWindow.webContents.send('integrations:status', { id, status });
     }
   });
+  // Opt-in : le registre est créé ici mais aucun module ne démarre tant que
+  // le renderer n'a pas poussé codeMode.enabled = true.
+  codeMode = new CodeModeManager({
+    getWindow: () => mainWindow,
+    baseDir: path.join(userData(), 'code-mode'),
+    // dernier filtre des événements reçus : le panneau doit avoir un pty vivant
+    isKnownPane: (paneId) => !!ptyManager?.has(paneId),
+    // traces en dev uniquement (id de panneau abrégé + type d'événement)
+    log: isDev ? (...args) => console.info('[code-mode]', ...args) : undefined,
+    notifier: new SystemNotifier({
+      Notification,
+      app,
+      getWindow: () => mainWindow,
+      showWindow: showMainWindow,
+    }),
+    onStatus: (id, status) => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('codeMode:status', { id, status });
+      }
+    },
+  });
+  // Variables TERMA_* des nouveaux shells : {} tant que le Code Mode est éteint
+  ptyManager.setEnvProvider((paneId) => codeMode.getPtyEnv(paneId));
+  // retour du prompt du shell (Claude quitté) et fin d'un pty
+  ptyManager.setActivityListener({
+    onPrompt: (paneId) => codeMode?.shellPrompt(paneId),
+    onClosed: (paneId) => codeMode?.paneClosed(paneId),
+  });
 
   createWindow();
 
@@ -755,6 +829,7 @@ app.on('before-quit', () => {
   flushRecents();
   ptyManager?.killAll();
   integrations?.disposeAll();
+  codeMode?.disposeAll();
   tray?.destroy();
   tray = null;
 });

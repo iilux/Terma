@@ -48,6 +48,10 @@ function shutdown(code) {
   process.exit(code == null ? 0 : code);
 }
 
+/* ------------- 0) macOS : signature ad-hoc de l'Electron de dev ---------- */
+// sans elle, macOS refuse les notifications (voir sign-dev-electron.js)
+require('./sign-dev-electron').ensureDevElectronSigned(root);
+
 /* ------------------------------- 1) Vite -------------------------------- */
 // Vite 8 n'expose pas ./bin/vite.js via "exports" → on résout le dossier du
 // package (package.json est exporté) puis on pointe le binaire directement.

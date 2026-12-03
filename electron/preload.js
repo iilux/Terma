@@ -94,6 +94,20 @@ contextBridge.exposeInMainWorld('terma', {
     onStatus: (cb) => subscribe('integrations:status', cb),
   },
 
+  // Code Mode (fonctions IA opt-in) : { enabled, features: { [id]: config } }
+  codeMode: {
+    setState: (state) => ipcRenderer.send('codeMode:setState', state),
+    onStatus: (cb) => subscribe('codeMode:status', cb),
+    // l'utilisateur est revenu sur ce panneau (focus ou frappe)
+    ack: (paneId) => ipcRenderer.send('codeMode:ack', paneId),
+    // { activePaneId, panes: { [paneId]: { title, cwd } } }
+    setContext: (ctx) => ipcRenderer.send('codeMode:context', ctx),
+    // { id, paneId, state: idle|running|waiting|done } ou { id, reset: true }
+    onPaneState: (cb) => subscribe('codeMode:paneState', cb),
+    // clic sur une notification : { id, paneId } à activer
+    onFocusPane: (cb) => subscribe('codeMode:focusPane', cb),
+  },
+
   clipboard: {
     write: (text) => ipcRenderer.send('clipboard:write', text),
     read: () => ipcRenderer.invoke('clipboard:read'),

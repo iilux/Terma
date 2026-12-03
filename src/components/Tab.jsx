@@ -1,15 +1,18 @@
 import React, { useEffect, useRef } from 'react';
 import { X, TerminalSquare } from 'lucide-react';
+import { PANE_STATE_LABELS } from '../codeMode.js';
 
 /**
  * Un onglet (façon Chrome). Draggable pour le réordonnancement.
  * Double-clic (ou « Renommer » du menu contextuel) : édition du titre en place.
+ * `attention` (Code Mode) : état Claude le plus important de ses panneaux.
  */
 export default function Tab({
   tab,
   active,
   dragging,
   renaming,
+  attention,
   onActivate,
   onClose,
   onContextMenu,
@@ -73,6 +76,14 @@ export default function Tab({
         />
       ) : (
         <span className="tab-title">{tab.title}</span>
+      )}
+      {attention && !renaming && (
+        <span
+          className={'cm-dot ' + attention}
+          role="img"
+          aria-label={PANE_STATE_LABELS[attention]}
+          title={PANE_STATE_LABELS[attention]}
+        />
       )}
       <button
         className="tab-close"
