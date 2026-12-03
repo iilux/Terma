@@ -213,7 +213,11 @@ class ClaudeNotifyFeature {
   /* -------------------------- notifications ------------------------------- */
 
   _queue(paneId, kind) {
-    if (!this._config.notifications || this._notified.has(paneId)) return;
+    if (!this._config.notifications) return;
+    if (this._notified.has(paneId)) {
+      this._ctx.log('claude-notify : pas de notification (déjà notifié, en attente de ton retour sur ce panneau)');
+      return;
+    }
     // « attend ta réponse » l'emporte sur « a terminé »
     if (this._pending.get(paneId) !== 'waiting') this._pending.set(paneId, kind);
     if (!this._flushTimer) {
@@ -238,7 +242,13 @@ class ClaudeNotifyFeature {
       const state = this._panes.get(paneId);
       if (state !== 'waiting' && state !== 'done') continue;
       if (this._notified.has(paneId)) continue;
-      if (focused && (!this._config.notifyWhenFocused || paneId === ui.activePaneId)) continue;
+      if (focused && (!this._config.notifyWhenFocused || paneId === ui.activePaneId)) {
+        const why = this._config.notifyWhenFocused
+          ? 'c’est le panneau affiché'
+          : 'Terma est au premier plan ; option « Notifier même si Terma est au premier plan » coupée';
+        this._ctx.log(`claude-notify : pas de notification (${why})`);
+        continue;
+      }
       batch.push({ paneId, state });
     }
     if (batch.length === 0) return;
@@ -256,6 +266,7 @@ class ClaudeNotifyFeature {
       body,
       silent: !this._config.sound,
       onClick: () => this._onClick(target),
+      onShown: () => this._ctx?.log('claude-notify : notification acceptée par le système'),
       onFailed: (error) => {
         this._ctx.log(`claude-notify : notification refusée par le système (${error})`);
         this._setStatus('notify-failed');

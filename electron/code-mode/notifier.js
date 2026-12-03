@@ -43,10 +43,10 @@ class SystemNotifier {
   /**
    * Affiche une notification. Renvoie une poignée `{ close() }`, ou null si
    * l'affichage a échoué tout de suite.
-   * @param {{ title: string, body: string, silent: boolean,
-   *           onClick?: () => void, onFailed?: (error: string) => void }} opts
+   * @param {{ title: string, body: string, silent: boolean, onClick?: () => void,
+   *           onShown?: () => void, onFailed?: (error: string) => void }} opts
    */
-  show({ title, body, silent, onClick, onFailed }) {
+  show({ title, body, silent, onClick, onShown, onFailed }) {
     let n;
     try {
       n = new this._Notification({ title, body, silent: !!silent });
@@ -63,6 +63,9 @@ class SystemNotifier {
       this._live.delete(n);
       onClick?.();
     });
+    // acceptée par le système (son affichage dépend encore de ses réglages :
+    // style des alertes, mode Concentration…)
+    n.on('show', () => onShown?.());
     n.on('failed', (_event, error) => {
       this._live.delete(n);
       onFailed?.(String(error || 'échec'));
