@@ -210,7 +210,28 @@ class PtyManager {
     this.bashRcPath = null; // bash (--rcfile)
     this.zshDotDir = null; // zsh (ZDOTDIR de shims)
     this._envProvider = null; // (paneId) => { TERMA_*: string } — Code Mode
+    this._activity = null; // { onPrompt(id), onClosed(id) } — Code Mode
     this._writeIntegrationScripts(integrationDir);
+  }
+
+  /**
+   * Code Mode : être prévenu quand le shell d'un panneau réaffiche son prompt
+   * (séquence OSC 7, même si le dossier n'a pas changé) et quand un pty se
+   * termine ou est tué.
+   * @param {{ onPrompt?: (id: string) => void, onClosed?: (id: string) => void }} listener
+   */
+  setActivityListener(listener) {
+    this._activity = listener && typeof listener === 'object' ? listener : null;
+  }
+
+  _emitActivity(kind, id) {
+    const fn = this._activity?.[kind];
+    if (typeof fn !== 'function') return;
+    try {
+      fn(id);
+    } catch (err) {
+      console.error('[pty] écouteur Code Mode:', err);
+    }
   }
 
   /**
@@ -350,6 +371,7 @@ class PtyManager {
 
     child.onExit(({ exitCode, signal }) => {
       this.ptys.delete(id);
+      this._emitActivity('onClosed', id);
       const win = this.getWindow();
       if (win && !win.isDestroyed()) {
         win.webContents.send('pty:exit', { id, exitCode, signal });
@@ -384,6 +406,7 @@ class PtyManager {
         /* ignore */
       }
       this.ptys.delete(id);
+      this._emitActivity('onClosed', id);
     }
   }
 
@@ -412,11 +435,21 @@ class PtyManager {
     );
     let match;
     let lastCwd = null;
+    let lastEnd = 0;
+    let sawPrompt = false;
     while ((match = re.exec(buf)) !== null) {
       lastCwd = this._parseFileUri(match[1]);
+      lastEnd = re.lastIndex;
+      sawPrompt = true;
     }
-    // conserver la fin du buffer (séquence potentiellement incomplète)
-    entry.carry = buf.length > 256 ? buf.slice(-256) : buf;
+    // conserver la fin du buffer (séquence potentiellement incomplète), mais
+    // jamais une séquence déjà lue : elle serait recomptée au bloc suivant
+    const rest = buf.slice(lastEnd);
+    entry.carry = rest.length > 256 ? rest.slice(-256) : rest;
+
+    // le hook de prompt émet OSC 7 à chaque affichage : le programme lancé
+    // depuis ce shell (Claude, par exemple) s'est terminé
+    if (sawPrompt) this._emitActivity('onPrompt', id);
 
     if (lastCwd && lastCwd !== entry.cwd) {
       entry.cwd = lastCwd;

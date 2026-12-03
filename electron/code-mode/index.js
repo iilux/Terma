@@ -4,6 +4,17 @@ const fs = require('fs');
 const path = require('path');
 const { HookChannel, PANE_ID_RE } = require('./hook-channel');
 const { ClaudeNotifyFeature } = require('./claude-notify');
+const { NULL_NOTIFIER } = require('./notifier');
+
+// Contexte d'interface poussé par le renderer (onglet et dossier de chaque
+// panneau, pour le texte des notifications) : bornes de taille.
+const MAX_UI_PANES = 256;
+const MAX_TITLE_CHARS = 80;
+const MAX_CWD_CHARS = 1024;
+// caractères de contrôle, invisibles et de direction (anti-usurpation
+// d'affichage dans une notification système)
+const UNSAFE_TEXT_RE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
+const EMPTY_UI_CONTEXT = Object.freeze({ activePaneId: null, panes: new Map() });
 
 /**
  * Code Mode : registre des fonctionnalités IA optionnelles.
@@ -33,9 +44,19 @@ const { ClaudeNotifyFeature } = require('./claude-notify');
  *   onHookEvent(paneId, ev)  optionnel : événement reçu du canal local, déjà
  *                            validé (panneau connu, `ev` ∈ hookEvents)
  *   onChannelError(err)      optionnel : le canal local est tombé
+ *   onAck(paneId)            optionnel : l'utilisateur est revenu sur ce
+ *                            panneau (focus ou frappe)
+ *   onShellPrompt(paneId)    optionnel : le shell du panneau a réaffiché son
+ *                            prompt (le programme lancé s'est terminé)
+ *   onPaneClosed(paneId)     optionnel : le pty du panneau n'existe plus
+ *   onWindowFocus()          optionnel : la fenêtre de Terma a repris le focus
  *   onStatus                 callback posé par le manager
  *
- * `ctx` (fourni à activate) : { getWindow, baseDir, channel, log }.
+ * `ctx` (fourni à activate) :
+ *   getWindow, baseDir, channel, log, notifier (./notifier.js),
+ *   send(channel, payload)   message au renderer (canaux « codeMode:* »)
+ *   getUiContext()           { activePaneId, panes: Map(id → { title, cwd }) }
+ *   isWindowFocused()        la fenêtre est visible et a le focus
  */
 class CodeModeManager {
   /**
@@ -45,9 +66,10 @@ class CodeModeManager {
    *   isKnownPane?: (paneId: string) => boolean,
    *   onStatus?: (id: string, status: string) => void,
    *   log?: (...args: unknown[]) => void,
+   *   notifier?: import('./notifier').SystemNotifier,
    * }} options
    */
-  constructor({ getWindow, baseDir, isKnownPane, onStatus, log }) {
+  constructor({ getWindow, baseDir, isKnownPane, onStatus, log, notifier }) {
     // garde-fou : ce dossier est supprimé récursivement à la désactivation
     if (path.basename(baseDir) !== 'code-mode') {
       throw new Error('CodeModeManager: baseDir doit être un dossier « code-mode »');
@@ -61,7 +83,22 @@ class CodeModeManager {
     // par défaut aucun panneau n'est connu : tout événement est refusé
     this._isKnownPane = typeof isKnownPane === 'function' ? isKnownPane : () => false;
     const logFn = typeof log === 'function' ? log : () => {};
-    this._ctx = Object.freeze({ getWindow, baseDir, channel: this.channel, log: logFn });
+    this._uiContext = EMPTY_UI_CONTEXT;
+    this._ctx = Object.freeze({
+      getWindow,
+      baseDir,
+      channel: this.channel,
+      log: logFn,
+      notifier: notifier || NULL_NOTIFIER,
+      send: (channel, payload) => this._send(getWindow, channel, payload),
+      getUiContext: () => this._uiContext,
+      isWindowFocused: () => {
+        const win = getWindow?.();
+        return (
+          !!win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() && win.isFocused()
+        );
+      },
+    });
     this._onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this.register(new ClaudeNotifyFeature());
   }
@@ -79,6 +116,8 @@ class CodeModeManager {
    */
   setState(payload) {
     const enabled = !!payload && payload.enabled === true;
+    // éteint : on oublie aussi les noms d'onglets et les dossiers reçus
+    if (!enabled) this._uiContext = EMPTY_UI_CONTEXT;
     const configs =
       payload && payload.features && typeof payload.features === 'object'
         ? payload.features
@@ -167,6 +206,56 @@ class CodeModeManager {
     }
   }
 
+  /**
+   * Contexte d'interface du renderer : panneau actif et, par panneau, le nom
+   * de son onglet et son dossier. Données d'affichage uniquement, nettoyées
+   * et bornées ; ignorées tant que le Code Mode est éteint.
+   */
+  setUiContext(raw) {
+    this._uiContext = this.enabled ? sanitizeUiContext(raw) : EMPTY_UI_CONTEXT;
+  }
+
+  /** L'utilisateur est revenu sur ce panneau (focus ou frappe). */
+  ack(paneId) {
+    if (this._validPane(paneId)) this._callHook('onAck', paneId);
+  }
+
+  /** Le shell du panneau a réaffiché son prompt (OSC 7). */
+  shellPrompt(paneId) {
+    if (this._validPane(paneId)) this._callHook('onShellPrompt', paneId);
+  }
+
+  /** Le pty du panneau s'est terminé ou a été tué. */
+  paneClosed(paneId) {
+    if (this._validPane(paneId)) this._callHook('onPaneClosed', paneId);
+  }
+
+  windowFocused() {
+    if (this.enabled) this._callHook('onWindowFocus');
+  }
+
+  _validPane(paneId) {
+    return this.enabled && typeof paneId === 'string' && PANE_ID_RE.test(paneId);
+  }
+
+  /** Appelle un hook optionnel sur chaque feature active ; une erreur reste isolée. */
+  _callHook(hook, ...args) {
+    for (const feature of this._features.values()) {
+      if (!feature.enabled || typeof feature[hook] !== 'function') continue;
+      try {
+        feature[hook](...args);
+      } catch (err) {
+        console.error(`[code-mode] ${feature.id}.${hook}:`, err);
+      }
+    }
+  }
+
+  _send(getWindow, channel, payload) {
+    if (typeof channel !== 'string' || !channel.startsWith('codeMode:')) return;
+    const win = getWindow?.();
+    if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
+  }
+
   _channelFailed(err) {
     for (const feature of this._features.values()) {
       if (feature.enabled && typeof feature.onChannelError === 'function') {
@@ -178,6 +267,7 @@ class CodeModeManager {
   /** Arrêt complet (quit de l'app) : chaque module actif nettoie derrière lui. */
   disposeAll() {
     this.enabled = false;
+    this._uiContext = EMPTY_UI_CONTEXT;
     for (const feature of this._features.values()) {
       if (feature.enabled) feature.deactivate();
     }
@@ -206,4 +296,34 @@ function sanitizeConfig(defaults, raw) {
   return out;
 }
 
-module.exports = { CodeModeManager };
+/** Texte d'affichage : sans caractères de contrôle ni invisibles, borné. */
+function cleanText(value, max) {
+  if (typeof value !== 'string') return '';
+  return value.replace(UNSAFE_TEXT_RE, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+}
+
+/** Contexte d'interface venant du renderer : jamais fiable par principe. */
+function sanitizeUiContext(raw) {
+  if (!raw || typeof raw !== 'object') return EMPTY_UI_CONTEXT;
+  const activePaneId =
+    typeof raw.activePaneId === 'string' && PANE_ID_RE.test(raw.activePaneId)
+      ? raw.activePaneId
+      : null;
+  const panes = new Map();
+  const src = raw.panes && typeof raw.panes === 'object' && !Array.isArray(raw.panes) ? raw.panes : {};
+  for (const id of Object.keys(src)) {
+    if (panes.size >= MAX_UI_PANES) break;
+    const info = src[id];
+    if (!PANE_ID_RE.test(id) || !info || typeof info !== 'object') continue;
+    panes.set(
+      id,
+      Object.freeze({
+        title: cleanText(info.title, MAX_TITLE_CHARS),
+        cwd: cleanText(info.cwd, MAX_CWD_CHARS),
+      })
+    );
+  }
+  return Object.freeze({ activePaneId, panes });
+}
+
+module.exports = { CodeModeManager, sanitizeUiContext };

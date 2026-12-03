@@ -340,6 +340,50 @@ button:focus {
   color: var(--text-bright);
 }
 
+/* Code Mode : état de Claude dans l'onglet / le panneau.
+   done = point plein ; waiting = point plein + halo qui pulse (halo fixe si
+   les animations sont réduites) ; running = petit cercle creux. */
+.cm-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+.cm-dot.done {
+  background: var(--accent);
+}
+.cm-dot.waiting {
+  background: var(--accent);
+  animation: cm-pulse 1.6s ease-out infinite;
+}
+.cm-dot.running {
+  border: 1.5px solid color-mix(in srgb, var(--accent) 70%, transparent);
+}
+@keyframes cm-pulse {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 60%, transparent);
+  }
+  70%,
+  100% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 0%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .cm-dot.waiting {
+    animation: none;
+    box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+}
+/* dans le coin d'un panneau (onglet divisé) */
+.cm-dot.pane-indicator {
+  position: absolute;
+  top: 7px;
+  right: 9px;
+  z-index: 5;
+  pointer-events: none;
+}
+
 .tab-add {
   flex: none;
   width: 28px;

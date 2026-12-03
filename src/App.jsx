@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Copy,
@@ -34,7 +34,15 @@ import { useUpdate } from './hooks/useUpdate.js';
 import { deserializeNode, leavesOf, makeLeaf, findLeaf } from './hooks/paneTree.js';
 import { useThemes } from './themes/useThemes.js';
 import { normalizeTheme } from './themes/themeHost.js';
-import { DEFAULT_CODE_MODE, normalizeCodeMode, codeModePayload } from './codeMode.js';
+import {
+  DEFAULT_CODE_MODE,
+  normalizeCodeMode,
+  codeModePayload,
+  codeModeContext,
+  codeModeIndicatorOn,
+  needsAck,
+  strongestState,
+} from './codeMode.js';
 import { DEFAULT_THEME } from './themes/builtins.js';
 import { platform, isMac, isMod, shortcut } from './platform.js';
 
@@ -451,6 +459,108 @@ export default function App() {
   );
 
   const handleNewTab = useCallback(() => openTab(), [openTab]);
+
+  /* ------------------- Code Mode : état des panneaux ---------------------- */
+  // { [paneId]: 'running' | 'waiting' | 'done' } — le main fait foi, on affiche
+  const [paneStates, setPaneStates] = useState({});
+  const paneStatesRef = useRef(paneStates);
+  paneStatesRef.current = paneStates;
+  const [windowFocused, setWindowFocused] = useState(() => document.hasFocus());
+  const codeModeOn = !!settings.codeMode?.enabled;
+  const indicatorOn = codeModeIndicatorOn(settings.codeMode);
+
+  useEffect(() => {
+    const offState = window.terma?.codeMode?.onPaneState((msg) => {
+      if (!msg || msg.id !== 'claude-notify') return;
+      if (msg.reset) {
+        setPaneStates({});
+        return;
+      }
+      const { paneId, state } = msg;
+      if (typeof paneId !== 'string') return;
+      setPaneStates((prev) => {
+        const known = state === 'running' || state === 'waiting' || state === 'done';
+        if (!known) {
+          if (!Object.prototype.hasOwnProperty.call(prev, paneId)) return prev;
+          const next = { ...prev };
+          delete next[paneId];
+          return next;
+        }
+        return prev[paneId] === state ? prev : { ...prev, [paneId]: state };
+      });
+    });
+    // clic sur une notification : on active l'onglet et le panneau concernés
+    const offFocus = window.terma?.codeMode?.onFocusPane((msg) => {
+      const paneId = msg?.paneId;
+      const tab = tabsRef.current.find((t) =>
+        leavesOf(t.layout).some((l) => l.paneId === paneId)
+      );
+      if (!tab) return;
+      setActiveId(tab.id);
+      handleFocusPane(tab.id, paneId);
+    });
+    return () => {
+      offState?.();
+      offFocus?.();
+    };
+  }, [setActiveId, handleFocusPane]);
+
+  useEffect(() => {
+    const onFocus = () => setWindowFocused(true);
+    const onBlur = () => setWindowFocused(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
+
+  // Code Mode éteint : plus aucun indicateur
+  useEffect(() => {
+    if (!codeModeOn) setPaneStates({});
+  }, [codeModeOn]);
+
+  // nom d'onglet et dossier de chaque panneau, pour le texte des notifications
+  // (après le push de setState plus haut : l'ordre des IPC est conservé)
+  const lastContextRef = useRef('');
+  useEffect(() => {
+    if (!booted || !codeModeOn) {
+      lastContextRef.current = '';
+      return;
+    }
+    const payload = codeModeContext(tabs, activeId);
+    const key = JSON.stringify(payload);
+    if (key === lastContextRef.current) return;
+    lastContextRef.current = key;
+    window.terma?.codeMode?.setContext(payload);
+  }, [booted, codeModeOn, tabs, activeId]);
+
+  // le panneau affiché et actif, fenêtre au premier plan : l'utilisateur le
+  // voit, son état « terminé » / « attend » est acquitté
+  const activePaneId = activeTab?.activePaneId || null;
+  const activePaneState = activePaneId ? paneStates[activePaneId] : undefined;
+  useEffect(() => {
+    if (windowFocused && activePaneId && needsAck(activePaneState)) {
+      window.terma?.codeMode?.ack(activePaneId);
+    }
+  }, [windowFocused, activePaneId, activePaneState]);
+
+  // frappe dans un panneau : il est revu aussi
+  const handlePaneInput = useCallback((paneId) => {
+    if (needsAck(paneStatesRef.current[paneId])) window.terma?.codeMode?.ack(paneId);
+  }, []);
+
+  // état affiché par chaque onglet : le plus important de ses panneaux
+  const tabStates = useMemo(() => {
+    if (!indicatorOn) return null;
+    const out = {};
+    for (const tab of tabs) {
+      const state = strongestState(leavesOf(tab.layout).map((l) => paneStates[l.paneId]));
+      if (state) out[tab.id] = state;
+    }
+    return out;
+  }, [indicatorOn, tabs, paneStates]);
 
   /* --------------------------- page d'accueil ----------------------------- */
   const handleStartResume = useCallback(() => {
@@ -941,6 +1051,7 @@ export default function App() {
           onClose={closeTab}
           onNewTab={handleNewTab}
           onMoveTab={moveTab}
+          tabStates={tabStates}
           onTabContextMenu={openTabMenu}
           onStartRename={setRenamingId}
           onCommitRename={(id, value) => {
@@ -962,6 +1073,8 @@ export default function App() {
             onCwd={(paneId, cwd) => handleCwd(tab.id, paneId, cwd)}
             onContextMenu={openTerminalMenu}
             onFocusPane={handleFocusPane}
+            onPaneInput={handlePaneInput}
+            paneStates={indicatorOn ? paneStates : null}
             onRatioChange={setPaneRatio}
             registerHandle={registerHandle}
             unregisterHandle={unregisterHandle}

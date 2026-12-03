@@ -15,6 +15,7 @@ export default function TabBar({
   onClose,
   onNewTab,
   onMoveTab,
+  tabStates, // Code Mode : { [tabId]: 'running' | 'waiting' | 'done' } ou null
   onTabContextMenu,
   onStartRename,
   onCommitRename,
@@ -58,6 +59,7 @@ export default function TabBar({
             active={tab.id === activeId}
             dragging={tab.id === dragId}
             renaming={tab.id === renamingId}
+            attention={tabStates?.[tab.id] || null}
             onActivate={onActivate}
             onClose={onClose}
             onContextMenu={onTabContextMenu}

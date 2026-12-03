@@ -14,6 +14,8 @@
  * propres défauts).
  */
 
+import { leavesOf } from './hooks/paneTree.js';
+
 /**
  * @typedef {{ key: string, label: string, default: boolean, parent?: string }} FeatureOption
  * `parent` : l'option n'a de sens que si l'option `parent` est active (elle
@@ -57,6 +59,10 @@ export const CODE_MODE_FEATURES = [
         'Le dossier de données de Terma contient un caractère non pris en charge ($, ` ou ") : intégration Claude désactivée.',
       'channel-error':
         'Canal local indisponible : Terma ne peut pas recevoir les événements de Claude (détails dans la console). Désactive puis réactive le Code Mode pour réessayer.',
+      'notify-failed':
+        'Le système a bloqué la notification : autorise Terma dans les réglages de notifications du système (en développement, l’app s’appelle « Electron »).',
+      'notify-unsupported':
+        'Notifications système indisponibles sur ce système. L’indicateur dans les onglets reste actif.',
     },
   },
 ];
@@ -101,4 +107,55 @@ export function normalizeCodeMode(raw) {
 export function codeModePayload(codeMode) {
   const normalized = normalizeCodeMode(codeMode);
   return { enabled: normalized.enabled, features: normalized.features };
+}
+
+/* ------------------------- états des panneaux ---------------------------- */
+
+/** Libellés (infobulles, lecteurs d'écran) des états d'un panneau. */
+export const PANE_STATE_LABELS = {
+  running: 'Claude travaille…',
+  waiting: 'Claude attend ta réponse',
+  done: 'Claude a terminé',
+};
+
+const STATE_PRIORITY = new Map([
+  ['waiting', 3],
+  ['done', 2],
+  ['running', 1],
+]);
+
+/** État le plus important d'une liste (waiting > done > running), ou null. */
+export function strongestState(states) {
+  let best = null;
+  for (const state of states) {
+    const rank = STATE_PRIORITY.get(state);
+    if (rank && (!best || rank > STATE_PRIORITY.get(best))) best = state;
+  }
+  return best;
+}
+
+/** États qui demandent un retour de l'utilisateur (effacés par un ack). */
+export function needsAck(state) {
+  return state === 'waiting' || state === 'done';
+}
+
+/** L'indicateur dans les onglets et panneaux est-il demandé ? */
+export function codeModeIndicatorOn(codeMode) {
+  return !!codeMode?.enabled && codeMode.features?.['claude-notify']?.indicator === true;
+}
+
+/**
+ * Contexte poussé au main pour le texte des notifications : panneau actif de
+ * l'onglet affiché et, par panneau, le nom de son onglet et son dossier.
+ */
+export function codeModeContext(tabs, activeId) {
+  const panes = {};
+  let activePaneId = null;
+  for (const tab of tabs) {
+    if (tab.id === activeId) activePaneId = tab.activePaneId || null;
+    for (const leaf of leavesOf(tab.layout)) {
+      panes[leaf.paneId] = { title: tab.title || '', cwd: leaf.cwd || '' };
+    }
+  }
+  return { activePaneId, panes };
 }

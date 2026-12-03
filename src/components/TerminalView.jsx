@@ -39,6 +39,7 @@ export default function TerminalView({
   onExit,
   onContextMenu,
   onFocusPane,
+  onInput,
   registerHandle,
   unregisterHandle,
 }) {
@@ -49,7 +50,15 @@ export default function TerminalView({
 
   // callbacks toujours à jour pour l'effet de montage (qui ne tourne qu'une fois)
   const cbRef = useRef({});
-  cbRef.current = { onCwd, onExit, onContextMenu, onFocusPane, registerHandle, unregisterHandle };
+  cbRef.current = {
+    onCwd,
+    onExit,
+    onContextMenu,
+    onFocusPane,
+    onInput,
+    registerHandle,
+    unregisterHandle,
+  };
 
   /* --------------------------- montage (une fois) -------------------------- */
   useEffect(() => {
@@ -155,6 +164,11 @@ export default function TerminalView({
     });
 
     // Saisie clavier -> pty (+ suivi best-effort de l'historique)
+    // Code Mode : une vraie frappe vaut « panneau revu ». Pas onData, qui
+    // porte aussi les réponses automatiques de xterm (rapports de focus,
+    // position du curseur) et ferait un faux acquittement.
+    term.onKey(() => cbRef.current.onInput?.(paneId));
+
     term.onData((data) => {
       window.terma?.pty.write(paneId, data);
       for (const ch of data) {

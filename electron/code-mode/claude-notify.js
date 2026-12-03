@@ -1,5 +1,6 @@
 'use strict';
 
+const os = require('os');
 const path = require('path');
 const { writePrivateFile, removeQuietly } = require('./hook-channel');
 
@@ -16,13 +17,32 @@ const { writePrivateFile, removeQuietly } = require('./hook-channel');
  * `--settings`. Claude l'ajoute à ceux de l'utilisateur (les hooks de chaque
  * source se cumulent, ils ne se remplacent pas).
  *
- * Événement reçu → état du panneau :
+ * État de chaque panneau (le main fait foi, le renderer l'affiche) :
  *   prompt        → running  (Claude travaille)
  *   notification  → waiting  (Claude attend une permission ou une réponse)
  *   stop          → done     (Claude a fini de répondre)
+ *   retour de l'utilisateur sur le panneau (focus, frappe) :
+ *                   waiting → running (il répond, Claude reprend)
+ *                   done    → idle
+ *   prompt du shell réaffiché (Claude quitté) : running/waiting → idle
  *
- * Indicateurs (renderer) et notifications système : étapes suivantes.
+ * Notification système (option `notifications`) pour `waiting` et `done` :
+ *   - seulement si la fenêtre n'a pas le focus ; avec `notifyWhenFocused`,
+ *     aussi quand elle l'a, sauf pour le panneau affiché et actif ;
+ *   - une seule par panneau tant que l'utilisateur n'y est pas revenu ;
+ *   - les événements rapprochés (GROUP_MS) sont regroupés en une seule ;
+ *   - clic : fenêtre restaurée, onglet et panneau activés.
  */
+
+// fenêtre de regroupement des notifications
+const GROUP_MS = 750;
+// noms d'onglets cités dans une notification groupée
+const MAX_NAMES = 3;
+
+const TITLES = Object.freeze({
+  done: 'Claude a terminé',
+  waiting: 'Claude attend ta réponse',
+});
 
 const STATE_BY_EVENT = Object.freeze({
   prompt: 'running',
@@ -83,7 +103,12 @@ class ClaudeNotifyFeature {
     this._config = { ...this.defaults };
     this._ctx = null;
     this._settingsPath = null; // claude-hooks.json, une fois écrit
-    this._panes = new Map(); // paneId -> 'running' | 'waiting' | 'done'
+    this._panes = new Map(); // paneId -> 'running' | 'waiting' | 'done' (absent = idle)
+    this._notified = new Set(); // panneaux déjà notifiés, en attente de retour
+    this._pending = new Map(); // paneId -> 'waiting' | 'done', à regrouper
+    this._flushTimer = null;
+    this._shown = new Map(); // paneId -> { handle, panes: Set } (notification affichée)
+    this._attention = new Set(); // panneaux notifiés depuis le dernier focus
   }
 
   /** Ni notification ni indicateur : rien à faire, le module reste éteint. */
@@ -105,7 +130,9 @@ class ClaudeNotifyFeature {
     this.enabled = false;
     if (this._settingsPath) removeQuietly(this._settingsPath);
     this._settingsPath = null;
+    this._cancelNotifications();
     this._panes.clear();
+    this._ctx.send('codeMode:paneState', { id: this.id, reset: true });
     this._ctx.log('claude-notify désactivé');
     this._ctx = null;
     this._setStatus('off');
@@ -113,17 +140,55 @@ class ClaudeNotifyFeature {
 
   setConfig(config) {
     this._config = { ...config };
+    if (!config.notifications) {
+      this._cancelNotifications();
+      if (this.status === 'notify-failed') this._setStatus('ready');
+    }
     // après une erreur (canal tombé puis rouvert par le registre) : on réessaie
-    if (this.status !== 'ready') this._setStatus(this._writeHooksFile());
+    if (this.status !== 'ready' && this.status !== 'notify-failed') {
+      this._setStatus(this._writeHooksFile());
+    }
   }
 
   /** Événement déjà validé par le canal et le registre (panneau connu). */
   onHookEvent(paneId, event) {
     const state = STATE_BY_EVENT[event];
     if (!state) return;
-    this._panes.set(paneId, state);
     // seulement l'id (abrégé) et l'état : jamais de contenu de Claude
     this._ctx.log(`claude-notify : ${event} → ${state} (panneau ${paneId.slice(0, 8)}…)`);
+    if (state === 'running') {
+      // nouveau prompt : l'utilisateur est forcément passé par ce panneau
+      this._forgetNotification(paneId);
+    }
+    this._setPaneState(paneId, state);
+    if (state === 'waiting' || state === 'done') this._queue(paneId, state);
+  }
+
+  onAck(paneId) {
+    const state = this._panes.get(paneId);
+    this._forgetNotification(paneId);
+    if (state === 'waiting') this._setPaneState(paneId, 'running');
+    else if (state === 'done') this._setPaneState(paneId, 'idle');
+  }
+
+  onShellPrompt(paneId) {
+    const state = this._panes.get(paneId);
+    // Claude quitté (ou interrompu) pendant qu'il travaillait ou attendait
+    if (state === 'running' || state === 'waiting') {
+      this._forgetNotification(paneId);
+      this._setPaneState(paneId, 'idle');
+    }
+  }
+
+  onPaneClosed(paneId) {
+    this._forgetNotification(paneId);
+    this._attention.delete(paneId);
+    if (this._panes.has(paneId)) this._setPaneState(paneId, 'idle');
+  }
+
+  onWindowFocus() {
+    this._attention.clear();
+    this._ctx.notifier.clearAttention();
   }
 
   onChannelError() {
@@ -135,10 +200,138 @@ class ClaudeNotifyFeature {
     return this._settingsPath ? { TERMA_CLAUDE_SETTINGS: this._settingsPath } : {};
   }
 
-  /** @returns {'ready' | 'unsupported-path' | 'error'} */
+  /* ------------------------------ états ---------------------------------- */
+
+  _setPaneState(paneId, state) {
+    const prev = this._panes.get(paneId) || 'idle';
+    if (prev === state) return;
+    if (state === 'idle') this._panes.delete(paneId);
+    else this._panes.set(paneId, state);
+    this._ctx.send('codeMode:paneState', { id: this.id, paneId, state });
+  }
+
+  /* -------------------------- notifications ------------------------------- */
+
+  _queue(paneId, kind) {
+    if (!this._config.notifications || this._notified.has(paneId)) return;
+    // « attend ta réponse » l'emporte sur « a terminé »
+    if (this._pending.get(paneId) !== 'waiting') this._pending.set(paneId, kind);
+    if (!this._flushTimer) {
+      this._flushTimer = setTimeout(() => this._flush(), GROUP_MS);
+      this._flushTimer.unref?.();
+    }
+  }
+
+  /** Fin de la fenêtre de regroupement : une notification pour tout le lot. */
+  _flush() {
+    this._flushTimer = null;
+    const candidates = Array.from(this._pending.keys());
+    this._pending.clear();
+    if (!this.enabled || !this._config.notifications) return;
+
+    const { notifier, getUiContext, isWindowFocused } = this._ctx;
+    const focused = isWindowFocused();
+    const ui = getUiContext();
+    const batch = [];
+    for (const paneId of candidates) {
+      // l'état courant fait foi : un panneau revisité entre-temps est sorti
+      const state = this._panes.get(paneId);
+      if (state !== 'waiting' && state !== 'done') continue;
+      if (this._notified.has(paneId)) continue;
+      if (focused && (!this._config.notifyWhenFocused || paneId === ui.activePaneId)) continue;
+      batch.push({ paneId, state });
+    }
+    if (batch.length === 0) return;
+
+    if (!notifier.isSupported()) {
+      this._setStatus('notify-unsupported');
+      return;
+    }
+    // « attend ta réponse » d'abord : c'est lui que le clic ouvre
+    batch.sort((a, b) => (a.state === b.state ? 0 : a.state === 'waiting' ? -1 : 1));
+    const { title, body } = this._message(batch, ui);
+    const target = batch[0].paneId;
+    const handle = notifier.show({
+      title,
+      body,
+      silent: !this._config.sound,
+      onClick: () => this._onClick(target),
+      onFailed: (error) => {
+        this._ctx.log(`claude-notify : notification refusée par le système (${error})`);
+        this._setStatus('notify-failed');
+      },
+    });
+    const panes = new Set(batch.map((b) => b.paneId));
+    for (const paneId of panes) {
+      this._notified.add(paneId);
+      if (handle) this._shown.set(paneId, { handle, panes });
+      if (!focused) this._attention.add(paneId);
+    }
+    if (!focused) notifier.requestAttention(this._attention.size);
+    this._ctx.log(`claude-notify : notification « ${title} » (${batch.length} panneau(x))`);
+  }
+
+  /** Titre et corps. Sans `showTabName`, ni nom d'onglet ni dossier. */
+  _message(batch, ui) {
+    const title = TITLES[batch[0].state];
+    if (batch.length === 1) {
+      const info = ui.panes.get(batch[0].paneId);
+      if (!this._config.showTabName || !info) return { title, body: 'Dans un terminal Terma' };
+      const folder = displayPath(info.cwd);
+      const parts = [info.title, folder].filter(Boolean);
+      return { title, body: parts.join(' — ') || 'Dans un terminal Terma' };
+    }
+    const count = `Dans ${batch.length} terminaux`;
+    if (!this._config.showTabName) return { title, body: count };
+    const names = [];
+    for (const { paneId } of batch) {
+      const name = ui.panes.get(paneId)?.title;
+      if (name && !names.includes(name)) names.push(name);
+    }
+    if (names.length === 0) return { title, body: count };
+    const shown = names.slice(0, MAX_NAMES).join(', ');
+    const more = names.length > MAX_NAMES ? ` +${names.length - MAX_NAMES}` : '';
+    return { title, body: `${count} : ${shown}${more}` };
+  }
+
+  _onClick(paneId) {
+    if (!this.enabled) return;
+    this._ctx.notifier.showWindow();
+    // le renderer active l'onglet et le panneau ; son focus fera l'ack
+    this._ctx.send('codeMode:focusPane', { id: this.id, paneId });
+  }
+
+  /** L'utilisateur est revenu sur ce panneau : notification suivante autorisée. */
+  _forgetNotification(paneId) {
+    this._pending.delete(paneId);
+    this._notified.delete(paneId);
+    const shown = this._shown.get(paneId);
+    if (!shown) return;
+    this._shown.delete(paneId);
+    shown.panes.delete(paneId);
+    // notification groupée : retirée quand tous ses panneaux ont été revus
+    if (shown.panes.size === 0) shown.handle.close();
+  }
+
+  _cancelNotifications() {
+    if (this._flushTimer) clearTimeout(this._flushTimer);
+    this._flushTimer = null;
+    this._pending.clear();
+    this._notified.clear();
+    this._shown.clear();
+    this._attention.clear();
+    if (this._ctx) {
+      this._ctx.notifier.closeAll();
+      this._ctx.notifier.clearAttention();
+    }
+  }
+
+  /* ------------------------------ fichiers -------------------------------- */
+
+  /** @returns {'ready' | 'unsupported-path' | 'channel-error' | 'error'} */
   _writeHooksFile() {
     const { channel, baseDir } = this._ctx;
-    if (!channel.running) return 'error';
+    if (!channel.running) return 'channel-error';
     const settings = buildHooksSettings(channel);
     if (!settings) return 'unsupported-path';
     const file = path.join(baseDir, 'claude-hooks.json');
@@ -159,4 +352,15 @@ class ClaudeNotifyFeature {
   }
 }
 
-module.exports = { ClaudeNotifyFeature, buildHooksSettings };
+/** Dossier lisible : ~ pour le dossier personnel, fin du chemin si trop long. */
+function displayPath(cwd) {
+  if (!cwd) return '';
+  let p = cwd;
+  const home = os.homedir();
+  if (home && (p === home || p.startsWith(home + path.sep))) p = '~' + p.slice(home.length);
+  if (p.length <= 60) return p;
+  const parts = p.split(/[\\/]/).filter(Boolean);
+  return '…' + path.sep + parts.slice(-2).join(path.sep);
+}
+
+module.exports = { ClaudeNotifyFeature, buildHooksSettings, displayPath };

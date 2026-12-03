@@ -1,12 +1,24 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, clipboard, shell, dialog } = require('electron');
+const {
+  app,
+  BrowserWindow,
+  ipcMain,
+  Menu,
+  Notification,
+  Tray,
+  nativeImage,
+  clipboard,
+  shell,
+  dialog,
+} = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { PtyManager } = require('./pty-manager');
 const { IntegrationManager } = require('./integrations');
 const { CodeModeManager } = require('./code-mode');
+const { SystemNotifier } = require('./code-mode/notifier');
 const { checkForUpdate } = require('./updater');
 
 const isDev = !app.isPackaged;
@@ -125,6 +137,9 @@ function createWindow() {
   };
   mainWindow.on('maximize', sendMaxState);
   mainWindow.on('unmaximize', sendMaxState);
+
+  // Code Mode : retour dans Terma → badge du Dock effacé, clignotement arrêté
+  mainWindow.on('focus', () => codeMode?.windowFocused());
 
   // Mode arrière-plan : le X ne ferme pas, il replie (fenêtre cachée, renderer
   // et ptys intacts). Sur Windows le repli va dans la barre système ; sur macOS
@@ -698,6 +713,16 @@ ipcMain.on('codeMode:setState', (e, payload) => {
   if (!isFromMainWindow(e) || !payload || typeof payload !== 'object') return;
   codeMode?.setState(payload);
 });
+// l'utilisateur est revenu sur un panneau (focus ou frappe) : id validé par le registre
+ipcMain.on('codeMode:ack', (e, paneId) => {
+  if (!isFromMainWindow(e) || typeof paneId !== 'string') return;
+  codeMode?.ack(paneId);
+});
+// panneau actif + nom d'onglet et dossier par panneau (texte des notifications)
+ipcMain.on('codeMode:context', (e, payload) => {
+  if (!isFromMainWindow(e) || !payload || typeof payload !== 'object') return;
+  codeMode?.setUiContext(payload);
+});
 
 /* ------------------------------- IPC : shell ----------------------------- */
 ipcMain.on('shell:openExternal', (_e, url) => {
@@ -715,10 +740,15 @@ ipcMain.handle('update:check', () => checkForUpdate());
 
 /* ------------------------------ App lifecycle ---------------------------- */
 app.whenReady().then(() => {
-  // Windows associe l'icône de la barre des tâches / du tray à l'AppUserModelID.
-  // Sans lui, Windows retombe sur l'icône générique. Doit valoir l'appId
-  // d'electron-builder (electron-builder.yml → appId).
-  if (process.platform === 'win32') app.setAppUserModelId('com.terma.app');
+  // Windows associe l'icône de la barre des tâches / du tray et les
+  // notifications à l'AppUserModelID. Version installée : l'appId
+  // d'electron-builder (electron-builder.yml → appId), que l'installateur NSIS
+  // pose sur le raccourci du menu Démarrer. En dev, aucun raccourci ne porte
+  // cet id : Windows n'affiche les notifications que pour l'exe d'Electron
+  // épinglé au menu Démarrer (cf. README, Code Mode), d'où process.execPath.
+  if (process.platform === 'win32') {
+    app.setAppUserModelId(isDev ? process.execPath : 'com.terma.app');
+  }
 
   // Aucun menu OS natif sur Windows/Linux (contrainte : zéro élément natif
   // visible), où le menu de l'app s'ouvre depuis le logo de la titlebar.
@@ -755,6 +785,12 @@ app.whenReady().then(() => {
     isKnownPane: (paneId) => !!ptyManager?.has(paneId),
     // traces en dev uniquement (id de panneau abrégé + type d'événement)
     log: isDev ? (...args) => console.info('[code-mode]', ...args) : undefined,
+    notifier: new SystemNotifier({
+      Notification,
+      app,
+      getWindow: () => mainWindow,
+      showWindow: showMainWindow,
+    }),
     onStatus: (id, status) => {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('codeMode:status', { id, status });
@@ -763,6 +799,11 @@ app.whenReady().then(() => {
   });
   // Variables TERMA_* des nouveaux shells : {} tant que le Code Mode est éteint
   ptyManager.setEnvProvider((paneId) => codeMode.getPtyEnv(paneId));
+  // retour du prompt du shell (Claude quitté) et fin d'un pty
+  ptyManager.setActivityListener({
+    onPrompt: (paneId) => codeMode?.shellPrompt(paneId),
+    onClosed: (paneId) => codeMode?.paneClosed(paneId),
+  });
 
   createWindow();
 

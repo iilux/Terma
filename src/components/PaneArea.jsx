@@ -1,6 +1,7 @@
 import React, { useCallback, useRef } from 'react';
 import TerminalView from './TerminalView.jsx';
 import { computeLayout, findLeaf } from '../hooks/paneTree.js';
+import { PANE_STATE_LABELS } from '../codeMode.js';
 
 const MIN_RATIO = 0.12;
 const MAX_RATIO = 0.88;
@@ -13,6 +14,9 @@ const MAX_RATIO = 0.88;
  * éléments absolus dessinés sur les frontières. Diviser ou fermer un panneau
  * ne change donc jamais la position d'un TerminalView dans l'arbre React :
  * pas de démontage, les buffers et les shells survivent.
+ *
+ * `paneStates` (Code Mode, null si l'indicateur est coupé) : état Claude par
+ * panneau, affiché dans le coin du panneau quand l'onglet est divisé.
  */
 export default function PaneArea({
   tab,
@@ -22,6 +26,8 @@ export default function PaneArea({
   onCwd,
   onContextMenu,
   onFocusPane,
+  onPaneInput,
+  paneStates,
   onRatioChange,
   registerHandle,
   unregisterHandle,
@@ -64,6 +70,7 @@ export default function PaneArea({
     <div ref={rootRef} className={'pane-root' + (visible ? ' active' : '')}>
       {leaves.map((slot) => {
         const leaf = findLeaf(tab.layout, slot.paneId);
+        const paneState = showFocusRing ? paneStates?.[slot.paneId] : null;
         return (
           <div
             key={slot.paneId}
@@ -87,9 +94,17 @@ export default function PaneArea({
               onCwd={onCwd}
               onContextMenu={onContextMenu}
               onFocusPane={(paneId) => onFocusPane(tab.id, paneId)}
+              onInput={onPaneInput}
               registerHandle={registerHandle}
               unregisterHandle={unregisterHandle}
             />
+            {paneState && (
+              <span
+                className={'cm-dot pane-indicator ' + paneState}
+                role="img"
+                aria-label={PANE_STATE_LABELS[paneState]}
+              />
+            )}
           </div>
         );
       })}
