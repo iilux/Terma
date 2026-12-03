@@ -51,9 +51,14 @@ mac:
   # Arch toujours visible dans le nom du fichier : sans ça le DMG Intel
   # s'appelle juste « Terma-x.y.z.dmg » et se confond avec l'arm64.
   artifactName: ${productName}-${version}-${arch}.${ext}
-  # Pas de compte Apple Developer : app non signée/notarisée. Au premier
-  # lancement, Gatekeeper exige clic droit → Ouvrir (documenté dans le README).
-  identity: null
+  # Pas de compte Apple Developer : signature ad-hoc (« - »), sans notarisation.
+  # Au premier lancement, Gatekeeper exige toujours clic droit → Ouvrir
+  # (documenté dans le README). La signature ad-hoc est nécessaire aux
+  # notifications du Code Mode : macOS les refuse à une app non signée ou à
+  # simple signature d'éditeur de liens (UNErrorDomain error 1).
+  # Runtime renforcé + ad-hoc : l'entitlement disable-library-validation des
+  # entitlements par défaut d'electron-builder évite le refus des frameworks.
+  identity: "-"
 
 dmg:
   writeUpdateInfo: false

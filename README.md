@@ -70,7 +70,7 @@ Limitations:
 - Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
 - Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
 - There is no fallback on the terminal bell (BEL) for other tools yet.
-- macOS: notifications need a properly signed app. In development, `npm run dev` takes care of it (see Development); the first notification then asks for permission, for "Electron". If the system refuses notifications, Settings → Code Mode says so.
+- macOS: notifications need a properly signed app. Builds are signed ad-hoc (see Build), and in development `npm run dev` takes care of it (see Development). The first notification asks for permission, for "Terma" ("Electron" in development). If the system refuses notifications, Settings → Code Mode says so.
 - Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
 
 Manual test procedure (macOS, and Windows with both Git Bash and PowerShell): [docs/code-mode-testing.md](docs/code-mode-testing.md).
@@ -120,7 +120,7 @@ npm run icons      # generate build/icon.png + build/icon.ico from build/icon.sv
 npm run dist       # build the installer for the current OS in release/
 ```
 
-On Windows this produces an x64 NSIS `.exe` with installation-directory selection and desktop / Start-menu shortcuts. On macOS it produces a `.dmg` (Apple Silicon + Intel); the app is unsigned (no Apple Developer account), so the first launch requires right-click → Open to get past Gatekeeper.
+On Windows this produces an x64 NSIS `.exe` with installation-directory selection and desktop / Start-menu shortcuts. On macOS it produces a `.dmg` (Apple Silicon + Intel). The app is only signed ad-hoc (`identity: "-"`): there is no Apple Developer account, so it is not notarized and the first launch requires right-click → Open to get past Gatekeeper. The ad-hoc signature is still required: without it, macOS refuses the app's notifications (Code Mode).
 
 ### Releasing
 
@@ -137,8 +137,8 @@ binaries do not exist yet.
 
 The update check itself never downloads or installs anything: it compares version numbers and,
 if a newer one exists, offers a button that opens the release in the user's browser. Auto-update
-is deliberately not implemented — Squirrel.Mac refuses to update an unsigned app, and the macOS
-build is unsigned, so it would only ever work on Windows.
+is deliberately not implemented — Squirrel.Mac only updates apps signed with a Developer ID, and
+the macOS build is only signed ad-hoc, so it would only ever work on Windows.
 
 ## Keyboard shortcuts
 

@@ -69,8 +69,8 @@ Data folder (`<data>` below):
      /bin/sh ~/Library/Application\ Support/terma/code-mode/hook-client.sh stop; echo "exit=$?"
    ```
    → `exit=0`, nothing else, immediately. Then `npm run dev` again: the stale socket is removed and Code Mode works (section 1).
-3. **Packaged build**: `npm run dist`, install the arm64 DMG, redo 0, 2.1 and 2.2. Then run **`npm run rebuild`**, otherwise `npm run dev` fails with `posix_spawnp failed` (dist rebuilds node-pty for x64).
-4. **x64 build** (unsigned): on an Intel Mac, or under Rosetta, redo 2.1. Electron notifications need a signed app: if Settings shows "Le système a bloqué la notification", the x64 build needs an ad-hoc signature (`identity: "-"`), which goes in a separate commit.
+3. **Packaged build**: `npm run dist`, install the arm64 DMG, check `codesign -dv /Applications/Terma.app` → `flags=0x10002(adhoc,runtime)`, then redo 0, 2.1 and 2.2. The first notification asks for permission for "Terma". Then run **`npm run rebuild`**, otherwise `npm run dev` fails with `posix_spawnp failed` (dist rebuilds node-pty for x64).
+4. **x64 build**: same ad-hoc signature. On an Intel Mac, or under Rosetta, check `codesign -dv` as above, then redo 0 and 2.1.
 
 ## 5. Windows specifics
 
