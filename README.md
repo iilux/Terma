@@ -24,7 +24,7 @@ Terma is a minimal, customizable terminal emulator: tabs, split panes, declarati
 - **Search** in the scrollback buffer (`Ctrl+Shift+F`), clickable links, copy/paste.
 - **WebGL rendering** via xterm.js for smooth scrolling.
 - **Integrations (opt-in)** — optional modules, all disabled by default. First one: Discord Rich Presence (see below).
-- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. First one: know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification (see below).
+- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. Know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification, and keep an eye on your Claude subscription quota (see below).
 - **Update check** — once a day at most, Terma reads the latest published version from its own `main` branch and offers a download link. It never downloads or installs anything by itself, and the check can be turned off in Settings.
 
 ## Integrations
@@ -59,7 +59,17 @@ How it works (your own configuration files are never modified):
    - macOS: Unix socket (mode 0600, in a 0700 folder), client `/bin/sh` + `nc`.
    - Windows: named pipe with a random name per launch, client Windows PowerShell.
    - No TCP port is opened, and the client has a hard 2 s timeout.
-5. Terma checks the token in constant time and accepts only those three events, for panes it owns. Message size and rate are capped, and nothing received is ever executed.
+5. Terma checks the token in constant time and accepts only those three events (plus `quota`, see below), for panes it owns. Message size and rate are capped, and nothing received is ever executed.
+
+### Claude quota
+
+Two small bars next to the Settings button show how much of your Claude subscription is used: the 5-hour window on top, the weekly one below. They are green, orange from 80% and red from 95%. Hover them for the exact percentages, the reset times and the age of the data. They can be turned off in Settings → Code Mode.
+
+- The numbers come from Claude Code itself: Terma adds a [`statusLine`](https://code.claude.com/docs/en/statusline) command to the same `claude-hooks.json`, and Claude Code passes it the `rate_limits` fields. Terma never reads your Claude credentials and calls no API.
+- That input also contains private data (folder, transcript path…). The generated script (`quota-client.sh` / `quota-client.ps1`) extracts **four numbers only**, the percentage and reset time of each window, and sends them over the same local channel (`quota` event). It prints nothing, but Claude Code still reserves one empty line for the status line below its input box while the bars are on.
+- If your user settings (`~/.claude/settings.json`) already define a `statusLine`, Terma leaves it alone and hides the bars; Settings says so. This is checked again each time a shell opens.
+
+### Cleanup and limitations
 
 Turning Code Mode off deletes `<data>/code-mode/` and closes the channel, the notifications and the badge. A socket left behind by a crash is removed at the next start.
 
@@ -69,6 +79,7 @@ Limitations:
 - Your own `claude` alias or function takes precedence: Terma never overrides it.
 - Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
 - Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
+- Quota: only for claude.ai subscriptions (not API keys), and only updated while `claude` runs in a Terma pane. Claude Code may only provide the numbers after its first response in a session. Otherwise the bars keep the last known value until its reset time. A `statusLine` defined in a *project's* `.claude/settings.json` is not detected: Terma's takes precedence there while the bars are on.
 - There is no fallback on the terminal bell (BEL) for other tools yet.
 - macOS: notifications need a properly signed app. Builds are signed ad-hoc (see Build), and in development `npm run dev` takes care of it (see Development). macOS asks for permission with a banner at the first notification (for "Terma", or "Electron" in development), not with a dialog: it is easy to miss, and in development it may not show at all if macOS already knows "Electron". If no notification appears, allow them in System Settings → Notifications. If the system refuses notifications, Settings → Code Mode says so.
 - Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
@@ -162,7 +173,7 @@ The app menu also differs per platform: on Windows/Linux it opens from the Terma
 
 ```
 electron/          Main process (main, preload, pty-manager, updater)
-  code-mode/       Code Mode registry, local hook channel, Claude Code notifications
+  code-mode/       Code Mode registry, local hook channel, Claude Code notifications and quota
   integrations/    Opt-in integrations (Discord Rich Presence)
 src/
   components/      React components (TitleBar, TabBar, PaneArea, TerminalView…)

@@ -1,6 +1,6 @@
 # Code Mode — manual test procedure
 
-How to check the Claude Code integration (`claude-notify`) by hand on macOS and Windows. The protocol, the hook clients and the main-process logic are also covered by automated scripts; this procedure checks what only a real machine can: shells, Claude Code itself, the UI and the OS notifications.
+How to check the Claude Code integration (`claude-notify` and `claude-quota`) by hand on macOS and Windows. The protocol, the hook clients and the main-process logic are also covered by automated scripts; this procedure checks what only a real machine can: shells, Claude Code itself, the UI and the OS notifications.
 
 Data folder (`<data>` below):
 
@@ -10,7 +10,7 @@ Data folder (`<data>` below):
 ## 0. Setup (both OS)
 
 1. `npm run dev`. The `[code-mode]` lines below appear in that terminal (dev only).
-2. Settings → **Code Mode** → enable. Default sub-options: notification ON, tab name ON, sound OFF, notify when focused OFF, indicator ON.
+2. Settings → **Code Mode** → enable. Default sub-options: notification ON, tab name ON, sound OFF, notify when focused OFF, indicator ON, quota bars ON.
 3. Open a **new** tab: shells opened before enabling Code Mode do not get the integration.
 4. Check the shell side:
    - zsh / bash: `type claude` → "claude is a shell function"; `echo $TERMA_PANE_ID` → a UUID.
@@ -47,6 +47,19 @@ Data folder (`<data>` below):
 | 2.9 | Notifications OFF | Nothing is sent; the indicator keeps working. |
 | 2.10 | macOS, Terma in the background | Dock badge with the number of panes waiting; cleared when Terma gets focus. |
 | 2.11 | Windows, Terma in the background | The taskbar button flashes; stops when Terma gets focus. |
+
+## 2b. Claude quota (both OS)
+
+Needs a claude.ai subscription and no `statusLine` in `~/.claude/settings.json`.
+
+| # | Action | Expected |
+|---|---|---|
+| Q.1 | Enable Code Mode, before running `claude` | Two empty grey bars left of the Settings button; hovering says there is no data yet. |
+| Q.2 | New tab, run `claude` (send a prompt if nothing shows) | The bars fill in. Hovering shows "5 heures" and "Hebdomadaire" with the same percentages as `/usage`, and the reset times. |
+| Q.3 | Quit Claude, wait a few minutes, hover | Same values, "Mis à jour il y a N min". |
+| Q.4 | Option "Barres de quota dans la barre de titre" OFF | The bars disappear; notifications and the indicator still work. |
+| Q.5 | Add your own `statusLine` to `~/.claude/settings.json`, open a new tab | The bars disappear, Settings explains why, and `claude` shows your status line. Remove it and open a new tab: the bars come back. |
+| Q.6 | Windows: Q.2 with Git for Windows installed, then without it | Same result through Git Bash and through PowerShell. |
 
 ## 3. Robustness and cleanup (both OS)
 
