@@ -106,6 +106,8 @@ contextBridge.exposeInMainWorld('terma', {
     onPaneState: (cb) => subscribe('codeMode:paneState', cb),
     // clic sur une notification : { id, paneId } à activer
     onFocusPane: (cb) => subscribe('codeMode:focusPane', cb),
+    // quota Claude : { id, available, quota: { fiveHour, sevenDay, receivedAt } | null }
+    onQuota: (cb) => subscribe('codeMode:quota', cb),
   },
 
   clipboard: {

@@ -40,6 +40,7 @@ import {
   codeModePayload,
   codeModeContext,
   codeModeIndicatorOn,
+  codeModeQuotaOn,
   needsAck,
   strongestState,
 } from './codeMode.js';
@@ -354,6 +355,16 @@ export default function App() {
     const off = window.terma?.codeMode?.onStatus(({ id, status }) =>
       setCodeModeStatus((prev) => ({ ...prev, [id]: status }))
     );
+    return () => off?.();
+  }, []);
+
+  // quota Claude : { available, quota } — abonné avant le push des réglages
+  // ci-dessous, auquel le main répond par la dernière valeur connue
+  const [claudeQuota, setClaudeQuota] = useState(null);
+  useEffect(() => {
+    const off = window.terma?.codeMode?.onQuota((msg) => {
+      if (msg?.id === 'claude-quota') setClaudeQuota(msg);
+    });
     return () => off?.();
   }, []);
 
@@ -1042,6 +1053,8 @@ export default function App() {
         onClose={() => window.terma?.window.close()}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenAppMenu={openAppMenu}
+        quotaVisible={codeModeQuotaOn(settings.codeMode) && !!claudeQuota?.available}
+        quota={claudeQuota?.quota || null}
       >
         <TabBar
           tabs={tabs}

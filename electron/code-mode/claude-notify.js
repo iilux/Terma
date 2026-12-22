@@ -2,7 +2,6 @@
 
 const os = require('os');
 const path = require('path');
-const { writePrivateFile, removeQuietly } = require('./hook-channel');
 
 /**
  * Code Mode : savoir quand Claude Code a fini de répondre ou attend une
@@ -63,7 +62,7 @@ function commandHook(command) {
   return { type: 'command', command, async: true, timeout: 10 };
 }
 
-/** Contenu de claude-hooks.json, ou null si une commande n'a pas pu être construite. */
+/** Hooks à ajouter à claude-hooks.json, ou null si une commande n'a pas pu être construite. */
 function buildHooksSettings(channel) {
   const stop = channel.hookCommand('stop');
   const waiting = channel.hookCommand('notification');
@@ -102,7 +101,6 @@ class ClaudeNotifyFeature {
 
     this._config = { ...this.defaults };
     this._ctx = null;
-    this._settingsPath = null; // claude-hooks.json, une fois écrit
     this._panes = new Map(); // paneId -> 'running' | 'waiting' | 'done' (absent = idle)
     this._notified = new Set(); // panneaux déjà notifiés, en attente de retour
     this._pending = new Map(); // paneId -> 'waiting' | 'done', à regrouper
@@ -121,15 +119,14 @@ class ClaudeNotifyFeature {
     this.enabled = true;
     this._ctx = ctx;
     this._config = { ...config };
-    this._setStatus(this._writeHooksFile());
+    this._setStatus(this._installHooks());
     ctx.log(`claude-notify activé (${this.status})`);
   }
 
   deactivate() {
     if (!this.enabled) return;
     this.enabled = false;
-    if (this._settingsPath) removeQuietly(this._settingsPath);
-    this._settingsPath = null;
+    this._ctx.claudeSettings.remove(this.id);
     this._cancelNotifications();
     this._panes.clear();
     this._ctx.send('codeMode:paneState', { id: this.id, reset: true });
@@ -146,7 +143,7 @@ class ClaudeNotifyFeature {
     }
     // après une erreur (canal tombé puis rouvert par le registre) : on réessaie
     if (this.status !== 'ready' && this.status !== 'notify-failed') {
-      this._setStatus(this._writeHooksFile());
+      this._setStatus(this._installHooks());
     }
   }
 
@@ -193,11 +190,6 @@ class ClaudeNotifyFeature {
 
   onChannelError() {
     this._setStatus('channel-error');
-  }
-
-  /** Le wrapper `claude` des shells lit ce chemin (absent = pas de wrapper). */
-  getPtyEnv() {
-    return this._settingsPath ? { TERMA_CLAUDE_SETTINGS: this._settingsPath } : {};
   }
 
   /* ------------------------------ états ---------------------------------- */
@@ -340,15 +332,13 @@ class ClaudeNotifyFeature {
   /* ------------------------------ fichiers -------------------------------- */
 
   /** @returns {'ready' | 'unsupported-path' | 'channel-error' | 'error'} */
-  _writeHooksFile() {
-    const { channel, baseDir } = this._ctx;
+  _installHooks() {
+    const { channel, claudeSettings } = this._ctx;
     if (!channel.running) return 'channel-error';
     const settings = buildHooksSettings(channel);
     if (!settings) return 'unsupported-path';
-    const file = path.join(baseDir, 'claude-hooks.json');
     try {
-      writePrivateFile(file, JSON.stringify(settings, null, 2) + '\n');
-      this._settingsPath = file;
+      claudeSettings.set(this.id, settings);
       return 'ready';
     } catch (err) {
       console.error('[code-mode] écriture de claude-hooks.json impossible:', err);
