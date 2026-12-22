@@ -1,6 +1,6 @@
 # Code Mode — manual test procedure
 
-How to check the Claude Code integration (`claude-notify` and `claude-quota`) by hand on macOS and Windows. The protocol, the hook clients and the main-process logic are also covered by automated scripts; this procedure checks what only a real machine can: shells, Claude Code itself, the UI and the OS notifications.
+How to check the Claude Code integration (`claude-notify`, `claude-quota` and `claude-reopen`) by hand on macOS and Windows. The protocol, the hook clients and the main-process logic are also covered by automated scripts; this procedure checks what only a real machine can: shells, Claude Code itself, the UI and the OS notifications.
 
 Data folder (`<data>` below):
 
@@ -10,7 +10,7 @@ Data folder (`<data>` below):
 ## 0. Setup (both OS)
 
 1. `npm run dev`. The `[code-mode]` lines below appear in that terminal (dev only).
-2. Settings → **Code Mode** → enable. Default sub-options: notification ON, tab name ON, sound OFF, notify when focused OFF, indicator ON, quota bars ON.
+2. Settings → **Code Mode** → enable. Default sub-options: notification ON, tab name ON, sound OFF, notify when focused OFF, indicator ON, quota bars ON, reopen Claude ON.
 3. Open a **new** tab: shells opened before enabling Code Mode do not get the integration.
 4. Check the shell side:
    - zsh / bash: `type claude` → "claude is a shell function"; `echo $TERMA_PANE_ID` → a UUID.
@@ -60,6 +60,19 @@ Needs a claude.ai subscription and no `statusLine` in `~/.claude/settings.json`.
 | Q.4 | Option "Barres de quota dans la barre de titre" OFF | The bars disappear; notifications and the indicator still work. |
 | Q.5 | Add your own `statusLine` to `~/.claude/settings.json`, open a new tab | The bars disappear, Settings explains why, and `claude` shows your status line. Remove it and open a new tab: the bars come back. |
 | Q.6 | Windows: Q.2 with Git for Windows installed, then without it | Same result through Git Bash and through PowerShell. |
+
+## 2c. Reopening Claude (both OS)
+
+Quit Terma completely each time (not just the window, if it stays in the background).
+
+| # | Action | Expected |
+|---|---|---|
+| O.1 | New tab, `cd` into a project, run `claude`, quit Terma, reopen it and restore the session | `claude` is typed by itself in the same folder and a new conversation opens. |
+| O.2 | Same, but quit Claude (`/exit`) before quitting Terma | Only the shell is restored. |
+| O.3 | Claude open in two tabs and in one pane of a split tab, quit, restore | The visible tab reopens Claude right away, in the right pane only; the other tab does when you open it. |
+| O.4 | Option "Rouvrir Claude à la restauration" OFF, redo O.1 | Only the shell is restored. |
+| O.5 | Export a tab where Claude is open, then import the file | Claude is not started. |
+| O.6 | Windows: O.1 and O.2 with PowerShell | Same results. |
 
 ## 3. Robustness and cleanup (both OS)
 
