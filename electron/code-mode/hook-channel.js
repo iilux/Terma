@@ -15,22 +15,29 @@ const isWindows = process.platform === 'win32';
  *
  * Les hooks Claude Code appellent un petit client natif (sh + nc, ou
  * PowerShell) qui envoie UNE ligne :  TERMA1 <jeton> <id panneau> <événement>
+ * Seul l'événement `quota` (voir ./claude-quota.js) porte des données, quatre
+ * nombres :  … quota <% 5 h> <reset 5 h> <% 7 j> <reset 7 j>   (« - » = absent)
  * Le jeton (32 octets aléatoires) ne vit qu'en mémoire et n'est transmis aux
  * shells que par variable d'environnement. Ce qui arrive sur le canal est de
  * la donnée, jamais une commande : seuls un panneau connu et un événement de
- * la liste fermée HOOK_EVENTS sont acceptés. Rien n'est jamais exécuté à
- * partir d'un message reçu ; tout message non conforme est ignoré en silence.
+ * la liste fermée (HOOK_EVENTS ou `quota`) sont acceptés. Rien n'est jamais
+ * exécuté à partir d'un message reçu ; tout message non conforme est ignoré en
+ * silence.
  */
 
-/** Événements acceptés (liste fermée). */
+/** Événements sans données acceptés (liste fermée). */
 const HOOK_EVENTS = Object.freeze(['stop', 'notification', 'prompt']);
+/** Seul événement avec données : quota de l'abonnement Claude. */
+const QUOTA_EVENT = 'quota';
+const PERCENT_RE = /^[0-9]{1,3}(\.[0-9]{1,2})?$/;
+const EPOCH_RE = /^[0-9]{10}$/; // secondes
 const PROTOCOL = 'TERMA1';
 const PANE_ID_RE = /^[A-Za-z0-9-]{1,64}$/;
 const TOKEN_RE = /^[0-9a-f]{64}$/;
 // macOS : sun_path fait 104 octets, NUL final compris
 const SUN_PATH_MAX = 103;
 
-// Limites du serveur : une ligne valide fait au plus ~140 octets.
+// Limites du serveur : une ligne valide fait au plus ~180 octets.
 const MAX_LINE_BYTES = 256;
 const CONNECTION_TIMEOUT_MS = 2000;
 const MAX_CONNECTIONS = 16;
@@ -39,21 +46,43 @@ const RATE_WINDOW_MS = 1000;
 const RATE_MAX_EVENTS = 50;
 
 /**
- * Analyse une ligne reçue. Renvoie { paneId, event } si elle est conforme,
- * null sinon. Le jeton est comparé en temps constant.
+ * Une fenêtre de quota : { used: 0-100, resetsAt: ms | null }, null si elle
+ * est absente (« - »), undefined si elle n'est pas conforme.
+ */
+function parseQuotaWindow(used, reset) {
+  if (reset !== '-' && !EPOCH_RE.test(reset)) return undefined;
+  if (used === '-') return null;
+  if (!PERCENT_RE.test(used)) return undefined;
+  return {
+    used: Math.min(100, Number(used)),
+    resetsAt: reset === '-' ? null : Number(reset) * 1000,
+  };
+}
+
+/**
+ * Analyse une ligne reçue. Renvoie { paneId, event } si elle est conforme
+ * (plus `data: { fiveHour, sevenDay }` pour un quota), null sinon. Le jeton
+ * est comparé en temps constant.
  * @param {string} line ligne sans le \n final
  * @param {string} token jeton attendu
  */
 function parseLine(line, token) {
   const parts = line.split(' ');
-  if (parts.length !== 4) return null;
-  const [proto, sentToken, paneId, event] = parts;
+  const [proto, sentToken, paneId, event, ...args] = parts;
+  if (args.length !== (event === QUOTA_EVENT ? 4 : 0)) return null;
   if (proto !== PROTOCOL) return null;
   if (!TOKEN_RE.test(sentToken) || !TOKEN_RE.test(token)) return null;
   if (!crypto.timingSafeEqual(Buffer.from(sentToken, 'ascii'), Buffer.from(token, 'ascii'))) {
     return null;
   }
   if (!PANE_ID_RE.test(paneId)) return null;
+  if (event === QUOTA_EVENT) {
+    const fiveHour = parseQuotaWindow(args[0], args[1]);
+    const sevenDay = parseQuotaWindow(args[2], args[3]);
+    if (fiveHour === undefined || sevenDay === undefined) return null;
+    if (!fiveHour && !sevenDay) return null;
+    return { paneId, event, data: { fiveHour, sevenDay } };
+  }
   if (!HOOK_EVENTS.includes(event)) return null;
   return { paneId, event };
 }
@@ -191,7 +220,7 @@ class HookChannel {
     this.endpoint = null;
     this.clientPath = path.join(baseDir, isWindows ? 'hook-client.ps1' : 'hook-client.sh');
 
-    /** @type {((paneId: string, event: string) => void) | null} posé par le manager */
+    /** @type {((paneId: string, event: string, data?: object) => void) | null} posé par le manager */
     this.onEvent = null;
     /** @type {((err: Error) => void) | null} posé par le manager */
     this.onError = null;
@@ -342,7 +371,7 @@ class HookChannel {
     const msg = parseLine(line, this.token);
     if (!msg || !this._rateOk()) return;
     try {
-      this.onEvent?.(msg.paneId, msg.event);
+      this.onEvent?.(msg.paneId, msg.event, msg.data);
     } catch (err) {
       console.error('[code-mode] traitement d’un événement impossible:', err);
     }
@@ -360,29 +389,38 @@ class HookChannel {
 
   /**
    * Commande à déclarer dans un hook Claude Code pour signaler `event`.
-   * Elle sort toujours avec le code 0 et n'écrit rien, même si le script
-   * client a disparu (Code Mode désactivé pendant que Claude tournait).
+   * @returns {string | null} null si `event` est inconnu ou le chemin inutilisable
+   */
+  hookCommand(event) {
+    return HOOK_EVENTS.includes(event) ? this.scriptCommand(this.clientPath, event) : null;
+  }
+
+  /**
+   * Commande, à déclarer dans les réglages Claude Code, qui lance un script
+   * client généré par Terma. `arg` : mot simple, jamais échappé. Elle sort
+   * toujours avec le code 0 et n'écrit rien, même si le script client a
+   * disparu (Code Mode désactivé pendant que Claude tournait).
    *
    * Windows : la même chaîne doit marcher que Claude Code passe par Git Bash
    * ou par PowerShell. D'où : chemins en barres obliques, apostrophes
    * PowerShell dans des guillemets doubles, et aucun `$`, backtick ni
    * guillemet double dans les chemins (refusés plutôt que mal échappés).
    *
-   * @returns {string | null} null si `event` est inconnu ou le chemin inutilisable
+   * @returns {string | null} null si le chemin est inutilisable
    */
-  hookCommand(event) {
-    if (!HOOK_EVENTS.includes(event)) return null;
+  scriptCommand(scriptPath, arg = '') {
+    const suffix = arg ? ` ${arg}` : '';
     if (!isWindows) {
-      if (/[\r\n]/.test(this.clientPath)) return null;
-      const q = shQuote(this.clientPath);
-      return `[ -f ${q} ] && /bin/sh ${q} ${event} >/dev/null 2>&1; exit 0`;
+      if (/[\r\n]/.test(scriptPath)) return null;
+      const q = shQuote(scriptPath);
+      return `[ -f ${q} ] && /bin/sh ${q}${suffix} >/dev/null 2>&1; exit 0`;
     }
-    const script = this.clientPath.replace(/\\/g, '/');
+    const script = scriptPath.replace(/\\/g, '/');
     if (/[$`"\r\n]/.test(script)) return null;
     const ps = script.replace(/'/g, "''");
     return (
       `${windowsPowerShellPath()} -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command ` +
-      `"try { if (Test-Path -LiteralPath '${ps}') { & '${ps}' ${event} } } catch {}; exit 0"`
+      `"try { if (Test-Path -LiteralPath '${ps}') { & '${ps}'${suffix} } } catch {}; exit 0"`
     );
   }
 }
@@ -390,10 +428,12 @@ class HookChannel {
 module.exports = {
   HookChannel,
   HOOK_EVENTS,
+  QUOTA_EVENT,
   PROTOCOL,
   PANE_ID_RE,
   TOKEN_RE,
   parseLine,
+  shQuote,
   ensurePrivateDir,
   writePrivateFile,
   removeQuietly,

@@ -230,6 +230,88 @@ button:focus {
   color: var(--text-bright);
 }
 
+/* Code Mode : quota Claude, à gauche du bouton Paramètres. Les couleurs
+   (vert, orange, rouge) ont un sens : elles ne suivent pas le thème. */
+.quota {
+  flex: none;
+  width: 48px;
+  height: 30px;
+  padding: 0 7px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  border-radius: 7px;
+  outline: none;
+  transition: background 0.12s ease;
+}
+.quota:hover,
+.quota:focus-visible {
+  background: var(--hover);
+}
+.quota-bar {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-dim) 38%, transparent);
+}
+.quota-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: #3fb950;
+  transition: width 0.3s ease;
+}
+.quota-fill.warn {
+  background: #e3932b;
+}
+.quota-fill.danger {
+  background: #f0524a;
+}
+
+.quota-tip {
+  position: fixed;
+  z-index: 1000;
+  width: 300px;
+  padding: 11px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.45);
+  font-size: 12px;
+  color: var(--text);
+  pointer-events: none;
+}
+.quota-tip-title {
+  font-weight: 500;
+  color: var(--text-bright);
+}
+.quota-tip-row {
+  margin-top: 10px;
+}
+.quota-tip-head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 5px;
+}
+.quota-tip-value {
+  color: var(--text-bright);
+  font-variant-numeric: tabular-nums;
+}
+.quota-tip-detail {
+  margin-top: 5px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.quota-tip-foot {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
 .window-controls {
   display: flex;
   align-items: center;

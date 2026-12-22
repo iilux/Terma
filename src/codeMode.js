@@ -65,6 +65,28 @@ export const CODE_MODE_FEATURES = [
         'Notifications système indisponibles sur ce système. L’indicateur dans les onglets reste actif.',
     },
   },
+  {
+    id: 'claude-quota',
+    label: 'Quota Claude',
+    hint: 'Quota 5 heures et hebdomadaire de ton abonnement Claude Pro ou Max, mis à jour quand Claude tourne dans Terma.',
+    options: [
+      {
+        key: 'bars',
+        label: 'Barres de quota dans la barre de titre',
+        default: true,
+      },
+    ],
+    statusLabels: {
+      error:
+        'Impossible de préparer le suivi du quota (détails dans la console de Terma).',
+      'own-statusline':
+        'Tu as déjà ta propre barre d’état Claude Code (statusLine) : Terma ne la remplace pas, les barres de quota restent masquées.',
+      'unsupported-path':
+        'Le dossier de données de Terma contient un caractère non pris en charge ($, ` ou ") : suivi du quota désactivé.',
+      'channel-error':
+        'Canal local indisponible : Terma ne peut pas recevoir le quota. Désactive puis réactive le Code Mode pour réessayer.',
+    },
+  },
 ];
 
 function defaultFeatureConfig(feature) {
@@ -142,6 +164,11 @@ export function needsAck(state) {
 /** L'indicateur dans les onglets et panneaux est-il demandé ? */
 export function codeModeIndicatorOn(codeMode) {
   return !!codeMode?.enabled && codeMode.features?.['claude-notify']?.indicator === true;
+}
+
+/** Les barres de quota Claude sont-elles demandées ? */
+export function codeModeQuotaOn(codeMode) {
+  return !!codeMode?.enabled && codeMode.features?.['claude-quota']?.bars === true;
 }
 
 /**

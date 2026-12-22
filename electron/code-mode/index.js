@@ -3,7 +3,9 @@
 const fs = require('fs');
 const path = require('path');
 const { HookChannel, PANE_ID_RE } = require('./hook-channel');
+const { ClaudeSettingsFile } = require('./claude-settings');
 const { ClaudeNotifyFeature } = require('./claude-notify');
+const { ClaudeQuotaFeature } = require('./claude-quota');
 const { NULL_NOTIFIER } = require('./notifier');
 
 // Contexte d'interface poussé par le renderer (onglet et dossier de chaque
@@ -41,8 +43,9 @@ const EMPTY_UI_CONTEXT = Object.freeze({ activePaneId: null, panes: new Map() })
  *   deactivate()             arrête tout et nettoie (fichiers, timers…)
  *   setConfig(config)        met à jour la config sans redémarrer
  *   getPtyEnv(paneId)        optionnel : variables TERMA_* pour un nouveau pty
- *   onHookEvent(paneId, ev)  optionnel : événement reçu du canal local, déjà
- *                            validé (panneau connu, `ev` ∈ hookEvents)
+ *   onHookEvent(paneId, ev, data)  optionnel : événement reçu du canal local,
+ *                            déjà validé (panneau connu, `ev` ∈ hookEvents) ;
+ *                            `data` n'existe que pour `quota`
  *   onChannelError(err)      optionnel : le canal local est tombé
  *   onAck(paneId)            optionnel : l'utilisateur est revenu sur ce
  *                            panneau (focus ou frappe)
@@ -54,6 +57,8 @@ const EMPTY_UI_CONTEXT = Object.freeze({ activePaneId: null, panes: new Map() })
  *
  * `ctx` (fourni à activate) :
  *   getWindow, baseDir, channel, log, notifier (./notifier.js),
+ *   claudeSettings           réglages passés à Claude Code, un fragment par
+ *                            feature (./claude-settings.js)
  *   send(channel, payload)   message au renderer (canaux « codeMode:* »)
  *   getUiContext()           { activePaneId, panes: Map(id → { title, cwd }) }
  *   isWindowFocused()        la fenêtre est visible et a le focus
@@ -77,8 +82,9 @@ class CodeModeManager {
     this.enabled = false;
     this.baseDir = baseDir;
     this.channel = new HookChannel(baseDir);
-    this.channel.onEvent = (paneId, event) => this._dispatch(paneId, event);
+    this.channel.onEvent = (paneId, event, data) => this._dispatch(paneId, event, data);
     this.channel.onError = (err) => this._channelFailed(err);
+    this.claudeSettings = new ClaudeSettingsFile(baseDir);
     this._features = new Map();
     // par défaut aucun panneau n'est connu : tout événement est refusé
     this._isKnownPane = typeof isKnownPane === 'function' ? isKnownPane : () => false;
@@ -88,6 +94,7 @@ class CodeModeManager {
       getWindow,
       baseDir,
       channel: this.channel,
+      claudeSettings: this.claudeSettings,
       log: logFn,
       notifier: notifier || NULL_NOTIFIER,
       send: (channel, payload) => this._send(getWindow, channel, payload),
@@ -101,6 +108,7 @@ class CodeModeManager {
     });
     this._onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this.register(new ClaudeNotifyFeature());
+    this.register(new ClaudeQuotaFeature());
   }
 
   register(feature) {
@@ -184,15 +192,18 @@ class CodeModeManager {
         }
       }
     }
+    // le wrapper `claude` des shells lit ce chemin (absent = pas de wrapper)
+    if (this.claudeSettings.path) env.TERMA_CLAUDE_SETTINGS = this.claudeSettings.path;
     return env;
   }
 
   /**
    * Événement validé par le canal (format, jeton, liste fermée). Dernier
    * filtre : le panneau doit exister côté PtyManager. Aucune donnée reçue
-   * n'est exécutée : seuls l'id et le type d'événement sont transmis.
+   * n'est exécutée : seuls l'id, le type d'événement et les nombres d'un
+   * quota sont transmis.
    */
-  _dispatch(paneId, event) {
+  _dispatch(paneId, event, data) {
     if (!this.enabled || !this._isKnownPane(paneId)) return;
     for (const feature of this._features.values()) {
       if (
@@ -201,7 +212,7 @@ class CodeModeManager {
         feature.hookEvents.includes(event) &&
         typeof feature.onHookEvent === 'function'
       ) {
-        feature.onHookEvent(paneId, event);
+        feature.onHookEvent(paneId, event, data);
       }
     }
   }

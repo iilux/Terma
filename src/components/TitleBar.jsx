@@ -1,5 +1,6 @@
 import React, { useRef } from 'react';
 import { Minus, Square, Copy, X, Settings } from 'lucide-react';
+import QuotaBars from './QuotaBars.jsx';
 import { isMac } from '../platform.js';
 
 /**
@@ -37,6 +38,8 @@ export default function TitleBar({
   onClose,
   onOpenSettings,
   onOpenAppMenu,
+  quotaVisible, // Code Mode : barres de quota Claude
+  quota,
   children,
 }) {
   const logoRef = useRef(null);
@@ -74,6 +77,7 @@ export default function TitleBar({
       <div className="titlebar-drag" />
 
       <div className="titlebar-actions">
+        {quotaVisible && <QuotaBars quota={quota} />}
         <button
           className="icon-btn"
           title="Paramètres"
