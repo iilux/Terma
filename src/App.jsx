@@ -41,6 +41,7 @@ import {
   codeModeContext,
   codeModeIndicatorOn,
   codeModeQuotaOn,
+  codeModeReopenOn,
   needsAck,
   strongestState,
 } from './codeMode.js';
@@ -107,11 +108,14 @@ function hasSavedTabs(saved) {
   return !!saved && Array.isArray(saved.tabs) && saved.tabs.length > 0;
 }
 
-/** Onglet vivant depuis une sauvegarde (session.json v1/v2 ou .termasession). */
-function tabFromSaved(saved, version) {
+/**
+ * Onglet vivant depuis une sauvegarde (session.json v1/v2 ou .termasession).
+ * `reopenClaude` : seulement pour session.json, jamais pour un fichier importé.
+ */
+function tabFromSaved(saved, version, { reopenClaude = false } = {}) {
   const layout =
     version >= 2
-      ? deserializeNode(saved.layout)
+      ? deserializeNode(saved.layout, { reopenClaude })
       : deserializeNode({
           type: 'leaf',
           cwd: saved.cwd,
@@ -220,9 +224,10 @@ export default function App() {
 
   /* ------------------------- restauration de session ---------------------- */
   const restoreSaved = useCallback(
-    (saved) => {
+    (saved, codeMode) => {
       const version = Number(saved.version) || 1;
-      const restored = saved.tabs.map((t) => tabFromSaved(t, version));
+      const reopenClaude = codeModeReopenOn(codeMode);
+      const restored = saved.tabs.map((t) => tabFromSaved(t, version, { reopenClaude }));
       setTabs(restored);
       // les ids sont régénérés : on retrouve l'onglet actif par son index
       const idx = saved.tabs.findIndex((t) => t.id === saved.activeId);
@@ -280,7 +285,7 @@ export default function App() {
       const hasSession = hasSavedTabs(saved);
 
       if (mode === 'restore' && hasSession) {
-        restoreSaved(saved);
+        restoreSaved(saved, mergedSettings.codeMode);
       } else if (mode === 'startPage') {
         let recents = { home: null, items: [] };
         try {
@@ -576,7 +581,7 @@ export default function App() {
   /* --------------------------- page d'accueil ----------------------------- */
   const handleStartResume = useCallback(() => {
     const saved = startPageRef.current?.saved;
-    if (hasSavedTabs(saved)) restoreSaved(saved);
+    if (hasSavedTabs(saved)) restoreSaved(saved, settingsRef.current.codeMode);
     setStartPage(null);
   }, [restoreSaved]);
 

@@ -24,7 +24,7 @@ Terma is a minimal, customizable terminal emulator: tabs, split panes, declarati
 - **Search** in the scrollback buffer (`Ctrl+Shift+F`), clickable links, copy/paste.
 - **WebGL rendering** via xterm.js for smooth scrolling.
 - **Integrations (opt-in)** — optional modules, all disabled by default. First one: Discord Rich Presence (see below).
-- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. Know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification, and keep an eye on your Claude subscription quota (see below).
+- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. Know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification, keep an eye on your Claude subscription quota, and get Claude reopened when you restore a session (see below).
 - **Update check** — once a day at most, Terma reads the latest published version from its own `main` branch and offers a download link. It never downloads or installs anything by itself, and the check can be turned off in Settings.
 
 ## Integrations
@@ -68,6 +68,15 @@ Two small bars next to the Settings button show how much of your Claude subscrip
 - The numbers come from Claude Code itself: Terma adds a [`statusLine`](https://code.claude.com/docs/en/statusline) command to the same `claude-hooks.json`, and Claude Code passes it the `rate_limits` fields. Terma never reads your Claude credentials and calls no API.
 - That input also contains private data (folder, transcript path…). The generated script (`quota-client.sh` / `quota-client.ps1`) extracts **four numbers only**, the percentage and reset time of each window, and sends them over the same local channel (`quota` event). It prints nothing, but Claude Code still reserves one empty line for the status line below its input box while the bars are on.
 - If your user settings (`~/.claude/settings.json`) already define a `statusLine`, Terma leaves it alone and hides the bars; Settings says so. This is checked again each time a shell opens.
+
+### Reopening Claude
+
+If Claude Code was open in a pane when Terma was closed, restoring the session (automatically or from the start page) runs `claude` again in that pane, in the same folder. It can be turned off in Settings → Code Mode.
+
+- It is a **new conversation**, started without the flags you may have used (`--model`, `--dangerously-skip-permissions`…). Use `/resume` in Claude to get a previous conversation back.
+- The `claude` wrapper prints a private escape sequence (OSC 7717) when it starts, and the shell prompt coming back means Claude was closed. Terma saves one boolean per pane in `session.json`: nothing is read from Claude's output or from your command history.
+- `claude` is typed once, at the first prompt, when the pane is first displayed: a background tab gets it when you open that tab. Pressing a key before that cancels it, and nothing is run if the folder no longer exists.
+- Exported `.termasession` files never start anything when imported.
 
 ### Cleanup and limitations
 
@@ -173,7 +182,7 @@ The app menu also differs per platform: on Windows/Linux it opens from the Terma
 
 ```
 electron/          Main process (main, preload, pty-manager, updater)
-  code-mode/       Code Mode registry, local hook channel, Claude Code notifications and quota
+  code-mode/       Code Mode registry, local hook channel, Claude Code notifications, quota and reopening
   integrations/    Opt-in integrations (Discord Rich Presence)
 src/
   components/      React components (TitleBar, TabBar, PaneArea, TerminalView…)

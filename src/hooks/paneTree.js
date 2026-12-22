@@ -132,7 +132,8 @@ export function computeLayout(node) {
 
 /**
  * Arbre → JSON de session. `getPaneState(paneId)` fournit le scrollback et
- * l'historique du terminal vivant (ou des valeurs vides s'il n'existe plus).
+ * l'historique du terminal vivant (ou des valeurs vides s'il n'existe plus),
+ * et `claude: true` si Claude Code y est ouvert (Code Mode).
  */
 export function serializeNode(node, getPaneState) {
   if (!node) return null;
@@ -143,6 +144,7 @@ export function serializeNode(node, getPaneState) {
       cwd: node.cwd || null,
       scrollback: state.scrollback || '',
       history: Array.isArray(state.history) ? state.history : [],
+      ...(state.claude === true ? { claude: true } : {}),
     };
   }
   return {
@@ -157,12 +159,14 @@ export function serializeNode(node, getPaneState) {
 /**
  * JSON de session → arbre vivant. Les paneIds sont TOUJOURS régénérés
  * (un même fichier peut être importé plusieurs fois).
+ * `reopenClaude` : relancer Claude dans les panneaux où il était ouvert.
+ * Jamais pour un fichier importé : il ne doit pas pouvoir lancer de commande.
  */
-export function deserializeNode(saved) {
+export function deserializeNode(saved, { reopenClaude = false } = {}) {
   if (!saved || typeof saved !== 'object') return null;
   if (saved.type === 'split' && saved.a && saved.b) {
-    const a = deserializeNode(saved.a);
-    const b = deserializeNode(saved.b);
+    const a = deserializeNode(saved.a, { reopenClaude });
+    const b = deserializeNode(saved.b, { reopenClaude });
     if (!a) return b;
     if (!b) return a;
     return {
@@ -180,6 +184,7 @@ export function deserializeNode(saved) {
       restore: {
         scrollback: typeof saved.scrollback === 'string' ? saved.scrollback : '',
         history: Array.isArray(saved.history) ? saved.history : [],
+        claude: reopenClaude && saved.claude === true,
       },
     });
   }

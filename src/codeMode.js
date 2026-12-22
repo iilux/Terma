@@ -87,6 +87,19 @@ export const CODE_MODE_FEATURES = [
         'Canal local indisponible : Terma ne peut pas recevoir le quota. Désactive puis réactive le Code Mode pour réessayer.',
     },
   },
+  {
+    id: 'claude-reopen',
+    label: 'Réouverture de Claude',
+    hint: 'Si Claude était ouvert dans un panneau à la fermeture de Terma, il y est relancé quand tu restaures la session (nouvelle conversation).',
+    options: [
+      {
+        key: 'reopen',
+        label: 'Rouvrir Claude à la restauration',
+        default: true,
+      },
+    ],
+    statusLabels: {},
+  },
 ];
 
 function defaultFeatureConfig(feature) {
@@ -169,6 +182,11 @@ export function codeModeIndicatorOn(codeMode) {
 /** Les barres de quota Claude sont-elles demandées ? */
 export function codeModeQuotaOn(codeMode) {
   return !!codeMode?.enabled && codeMode.features?.['claude-quota']?.bars === true;
+}
+
+/** Faut-il relancer Claude dans les panneaux restaurés où il tournait ? */
+export function codeModeReopenOn(codeMode) {
+  return !!codeMode?.enabled && codeMode.features?.['claude-reopen']?.reopen === true;
 }
 
 /**
