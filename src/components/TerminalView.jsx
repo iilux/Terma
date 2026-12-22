@@ -9,6 +9,11 @@ import { isMac } from '../platform.js';
 
 const RESTORE_BANNER = '\x1b[90m\x1b[3m— session restaurée —\x1b[0m\r\n\r\n';
 
+// OSC privé émis par le wrapper `claude` des shells (electron/pty-manager.js)
+const CLAUDE_OSC = 7717;
+// délai après l'affichage du prompt avant d'y taper `claude`
+const REOPEN_DELAY_MS = 250;
+
 // Surlignage des correspondances de recherche (décorations xterm)
 const SEARCH_DECORATIONS = {
   matchBackground: '#3a5f9e55',
@@ -47,6 +52,7 @@ export default function TerminalView({
   const termRef = useRef(null);
   const fitRef = useRef(null);
   const isVisibleRef = useRef(visible);
+  const reopenClaudeRef = useRef(null);
 
   // callbacks toujours à jour pour l'effet de montage (qui ne tourne qu'une fois)
   const cbRef = useRef({});
@@ -140,6 +146,38 @@ export default function TerminalView({
       if (history.length > 500) history.splice(0, history.length - 500);
     };
 
+    /* ----------------- Code Mode : réouverture de Claude ------------------ */
+    // `claudeOpen` : lancé (OSC du wrapper) et prompt pas encore réapparu
+    // (OSC 7). La fin du pty ne le remet PAS à false : à la fermeture de
+    // Terma, les shells sont tués avant la dernière sauvegarde.
+    let claudeOpen = false;
+    // panneau restauré où Claude tournait : `claude` est tapé une seule fois,
+    // au premier prompt, et seulement une fois le panneau affiché (un onglet
+    // masqué n'a pas encore sa vraie taille). Toute frappe avant cela annule.
+    let reopenPending = restore?.claude === true;
+    let promptSeen = false;
+    let reopenTimer = null;
+    const reopenClaude = () => {
+      clearTimeout(reopenTimer);
+      if (!reopenPending || !promptSeen || !isVisibleRef.current) return;
+      reopenTimer = setTimeout(() => {
+        if (!reopenPending || !isVisibleRef.current) return;
+        reopenPending = false;
+        window.terma?.pty.write(paneId, 'claude\r');
+      }, REOPEN_DELAY_MS);
+    };
+    reopenClaudeRef.current = reopenClaude;
+    term.parser.registerOscHandler(CLAUDE_OSC, (data) => {
+      if (data === 'claude') claudeOpen = true;
+      return true;
+    });
+    term.parser.registerOscHandler(7, () => {
+      claudeOpen = false;
+      promptSeen = true;
+      reopenClaude();
+      return false;
+    });
+
     /* ------------------------------ flux pty ------------------------------ */
     // Pendant le démarrage d'un shell restauré, ConPTY peut émettre ESC[3J
     // (effacement du scrollback) en peignant son état initial : on le neutralise
@@ -167,7 +205,10 @@ export default function TerminalView({
     // Code Mode : une vraie frappe vaut « panneau revu ». Pas onData, qui
     // porte aussi les réponses automatiques de xterm (rapports de focus,
     // position du curseur) et ferait un faux acquittement.
-    term.onKey(() => cbRef.current.onInput?.(paneId));
+    term.onKey(() => {
+      reopenPending = false;
+      cbRef.current.onInput?.(paneId);
+    });
 
     term.onData((data) => {
       window.terma?.pty.write(paneId, data);
@@ -243,24 +284,36 @@ export default function TerminalView({
     // Démarrage du shell dans le bon cwd. `inheritCursor` : le shell démarre
     // sous le scrollback restauré au lieu d'effacer l'écran (ConPTY répond à
     // la requête de position curseur ESC[6n, à laquelle xterm répond seul).
-    window.terma?.pty.create({
-      id: paneId,
-      cwd: initialCwd || undefined,
-      cols: term.cols,
-      rows: term.rows,
-      inheritCursor: hasRestore,
-    });
+    window.terma?.pty
+      .create({
+        id: paneId,
+        cwd: initialCwd || undefined,
+        cols: term.cols,
+        rows: term.rows,
+        inheritCursor: hasRestore,
+      })
+      .then((res) => {
+        // dossier disparu : le shell est ailleurs, on n'y lance pas Claude
+        if (initialCwd && res?.cwd !== initialCwd) reopenPending = false;
+      });
 
     // Expose les opérations de ce panneau à l'App (persistance + menus + raccourcis)
     cbRef.current.registerHandle?.(paneId, {
       serialize: () => {
         try {
-          return serializeAddon.serialize({ scrollback: 1000 });
+          // sans l'écran alternatif ni les modes (souris, focus…) d'un programme
+          // ouvert, Claude par exemple : le shell restauré en hériterait
+          return serializeAddon.serialize({
+            scrollback: 1000,
+            excludeAltBuffer: true,
+            excludeModes: true,
+          });
         } catch (err) {
           return '';
         }
       },
       getHistory: () => history.slice(),
+      isClaudeOpen: () => claudeOpen || reopenPending,
       copy: () => {
         const sel = term.getSelection();
         if (sel) window.terma?.clipboard.write(sel);
@@ -306,6 +359,8 @@ export default function TerminalView({
 
     /* ------------------------------ nettoyage ----------------------------- */
     return () => {
+      clearTimeout(reopenTimer);
+      reopenClaudeRef.current = null;
       ro.disconnect();
       containerRef.current?.removeEventListener('contextmenu', onCtx);
       containerRef.current?.removeEventListener('focusin', onFocusIn);
@@ -340,6 +395,7 @@ export default function TerminalView({
         }
         if (focused) termRef.current?.focus();
       });
+      reopenClaudeRef.current?.();
     }
   }, [visible, focused, paneId]);
 

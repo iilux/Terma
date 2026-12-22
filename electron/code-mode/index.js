@@ -6,6 +6,7 @@ const { HookChannel, PANE_ID_RE } = require('./hook-channel');
 const { ClaudeSettingsFile } = require('./claude-settings');
 const { ClaudeNotifyFeature } = require('./claude-notify');
 const { ClaudeQuotaFeature } = require('./claude-quota');
+const { ClaudeReopenFeature } = require('./claude-reopen');
 const { NULL_NOTIFIER } = require('./notifier');
 
 // Contexte d'interface poussé par le renderer (onglet et dossier de chaque
@@ -109,6 +110,7 @@ class CodeModeManager {
     this._onStatus = typeof onStatus === 'function' ? onStatus : () => {};
     this.register(new ClaudeNotifyFeature());
     this.register(new ClaudeQuotaFeature());
+    this.register(new ClaudeReopenFeature());
   }
 
   register(feature) {
@@ -163,25 +165,27 @@ class CodeModeManager {
 
     // … et se ferme une fois que plus personne ne l'utilise
     if (!needChannel) this.channel.stop();
-    // plus aucune feature active (Code Mode éteint ou toutes ses sorties
-    // coupées) : rien de généré ne doit traîner, restes d'un crash compris
-    if (!plan.some(({ wanted }) => wanted)) this._removeWorkDir();
+    // le dossier ne sert qu'aux features du canal : sans elles, rien de généré
+    // ne doit traîner, restes d'un crash compris
+    if (!needChannel) this._removeWorkDir();
   }
 
   /**
    * Variables d'environnement d'un nouveau pty. Vide tant que le Code Mode
-   * est éteint ou que le canal n'a pas pu être préparé.
+   * est éteint. L'id de panneau et le jeton ne sont donnés que si le canal
+   * local est ouvert.
    * @param {string} paneId
    * @returns {Record<string, string>}
    */
   getPtyEnv(paneId) {
-    if (!this.enabled || !this.channel.running) return {};
+    if (!this.enabled) return {};
     if (typeof paneId !== 'string' || !PANE_ID_RE.test(paneId)) return {};
 
-    const env = {
-      TERMA_PANE_ID: paneId,
-      TERMA_CODE_MODE_TOKEN: this.channel.token,
-    };
+    const env = {};
+    if (this.channel.running) {
+      env.TERMA_PANE_ID = paneId;
+      env.TERMA_CODE_MODE_TOKEN = this.channel.token;
+    }
     for (const feature of this._features.values()) {
       if (!feature.enabled || typeof feature.getPtyEnv !== 'function') continue;
       const extra = feature.getPtyEnv(paneId) || {};
@@ -193,7 +197,9 @@ class CodeModeManager {
       }
     }
     // le wrapper `claude` des shells lit ce chemin (absent = pas de wrapper)
-    if (this.claudeSettings.path) env.TERMA_CLAUDE_SETTINGS = this.claudeSettings.path;
+    if (this.channel.running && this.claudeSettings.path) {
+      env.TERMA_CLAUDE_SETTINGS = this.claudeSettings.path;
+    }
     return env;
   }
 

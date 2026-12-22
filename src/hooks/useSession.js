@@ -11,6 +11,7 @@ const SCHEMA_VERSION = 2;
  *   - le répertoire courant (cwd, obtenu via OSC 7)
  *   - le scrollback (buffer texte affiché, sérialisé par xterm-addon-serialize)
  *   - l'historique de commandes de la session (best-effort)
+ *   - Claude Code y est-il ouvert (Code Mode, voir TerminalView)
  * plus, par onglet, le titre et la géométrie des divisions.
  * Au lancement, on relance un shell propre dans le bon cwd et on réinjecte le
  * scrollback, précédé d'un discret « — session restaurée — ».
@@ -27,7 +28,11 @@ export function useSession(handlesRef) {
     (paneId) => {
       const handle = handlesRef.current.get(paneId);
       return handle
-        ? { scrollback: handle.serialize(), history: handle.getHistory() }
+        ? {
+            scrollback: handle.serialize(),
+            history: handle.getHistory(),
+            claude: handle.isClaudeOpen(),
+          }
         : {};
     },
     [handlesRef]

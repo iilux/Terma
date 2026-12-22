@@ -14,21 +14,26 @@ const BEL = String.fromCharCode(7);  // BEL \x07
  * Code Mode (opt-in) : wrapper `claude` qui ajoute les hooks générés par
  * Terma via `--settings`, sans toucher aux réglages Claude de l'utilisateur
  * (Claude cumule les hooks de toutes les sources). Ces blocs sont présents
- * dans les intégrations mais INERTES tant que TERMA_CLAUDE_SETTINGS est
- * absent, c'est-à-dire tant que le Code Mode est éteint : aucune fonction
- * n'est alors définie. Ils ne remplacent jamais un alias ou une fonction
- * `claude` de l'utilisateur, et s'effacent devant un `--settings` explicite
- * ou un fichier de hooks disparu (Code Mode désactivé depuis).
+ * dans les intégrations mais INERTES tant que TERMA_CLAUDE_SETTINGS et
+ * TERMA_CLAUDE_REOPEN sont absents, c'est-à-dire tant que le Code Mode est
+ * éteint : aucune fonction n'est alors définie. Ils ne remplacent jamais un
+ * alias ou une fonction `claude` de l'utilisateur, et s'effacent devant un
+ * `--settings` explicite ou un fichier de hooks disparu (Code Mode désactivé
+ * depuis).
+ *
+ * Avec TERMA_CLAUDE_REOPEN, le wrapper émet aussi une séquence OSC privée
+ * (7717, lue par TerminalView.jsx) : « Claude est lancé dans ce panneau ».
  */
 const POWERSHELL_CLAUDE_WRAPPER = [
   '  # Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
-  '  if ($env:TERMA_CLAUDE_SETTINGS -and -not (Test-Path Alias:claude) -and -not (Test-Path Function:claude)) {',
+  '  if (($env:TERMA_CLAUDE_SETTINGS -or $env:TERMA_CLAUDE_REOPEN) -and -not (Test-Path Alias:claude) -and -not (Test-Path Function:claude)) {',
   '    function global:claude {',
   '      $real = Get-Command -Name claude -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1',
   '      if (-not $real) {',
   '        Write-Error "claude : commande introuvable dans le PATH"',
   '        return',
   '      }',
+  '      if ($env:TERMA_CLAUDE_REOPEN) { [Console]::Write("$([char]27)]7717;claude$([char]27)\\") }',
   "      $own = @($args | Where-Object { \"$_\" -eq '--settings' -or \"$_\" -like '--settings=*' }).Count -gt 0",
   '      $file = $env:TERMA_CLAUDE_SETTINGS',
   '      if (-not $own -and $file -and (Test-Path -LiteralPath $file)) {',
@@ -44,9 +49,12 @@ const POWERSHELL_CLAUDE_WRAPPER = [
 const POSIX_CLAUDE_WRAPPER = [
   '',
   '# Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
-  'if [ -n "${TERMA_CLAUDE_SETTINGS:-}" ] && ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then',
+  'if [ -n "${TERMA_CLAUDE_SETTINGS:-}${TERMA_CLAUDE_REOPEN:-}" ] && ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then',
   '  function claude {',
   '    local _terma_arg',
+  '    if [ -n "${TERMA_CLAUDE_REOPEN:-}" ] && [ -t 1 ]; then',
+  "      printf '\\033]7717;claude\\033\\\\'",
+  '    fi',
   '    for _terma_arg in "$@"; do',
   '      case "$_terma_arg" in',
   '        --settings|--settings=*) command claude "$@"; return ;;',
