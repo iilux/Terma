@@ -17,10 +17,12 @@ const MAX_RATIO = 0.88;
  *
  * `paneStates` (Code Mode, null si l'indicateur est coupé) : état Claude par
  * panneau, affiché dans le coin du panneau quand l'onglet est divisé.
+ * `inert` : recouvert par une autre page, ne prend ni clic ni clavier.
  */
 export default function PaneArea({
   tab,
   visible,
+  inert,
   termSettings,
   termTheme,
   onCwd,
@@ -28,6 +30,8 @@ export default function PaneArea({
   onFocusPane,
   onPaneInput,
   paneStates,
+  dropEnabled,
+  onDropError,
   onRatioChange,
   registerHandle,
   unregisterHandle,
@@ -67,7 +71,7 @@ export default function PaneArea({
   );
 
   return (
-    <div ref={rootRef} className={'pane-root' + (visible ? ' active' : '')}>
+    <div ref={rootRef} className={'pane-root' + (visible ? ' active' : '')} inert={inert}>
       {leaves.map((slot) => {
         const leaf = findLeaf(tab.layout, slot.paneId);
         const paneState = showFocusRing ? paneStates?.[slot.paneId] : null;
@@ -95,6 +99,8 @@ export default function PaneArea({
               onContextMenu={onContextMenu}
               onFocusPane={(paneId) => onFocusPane(tab.id, paneId)}
               onInput={onPaneInput}
+              dropEnabled={dropEnabled}
+              onDropError={onDropError}
               registerHandle={registerHandle}
               unregisterHandle={unregisterHandle}
             />

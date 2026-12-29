@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Minus, Square, Copy, X, Settings } from 'lucide-react';
+import { Minus, Square, Copy, X, Settings, Waypoints } from 'lucide-react';
 import QuotaBars from './QuotaBars.jsx';
 import { isMac } from '../platform.js';
 
@@ -40,6 +40,9 @@ export default function TitleBar({
   onOpenAppMenu,
   quotaVisible, // Code Mode : barres de quota Claude
   quota,
+  projectsVisible, // Code Mode : bouton Projets
+  projectsOpen,
+  onToggleProjects,
   children,
 }) {
   const logoRef = useRef(null);
@@ -78,6 +81,17 @@ export default function TitleBar({
 
       <div className="titlebar-actions">
         {quotaVisible && <QuotaBars quota={quota} />}
+        {projectsVisible && (
+          <button
+            className={'icon-btn' + (projectsOpen ? ' on' : '')}
+            title="Projets"
+            onClick={onToggleProjects}
+            aria-label="Projets"
+            aria-pressed={projectsOpen}
+          >
+            <Waypoints size={15} strokeWidth={1.5} />
+          </button>
+        )}
         <button
           className="icon-btn"
           title="Paramètres"

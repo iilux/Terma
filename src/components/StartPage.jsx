@@ -1,8 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { RotateCcw, Folder, Plus, X, Columns2 } from 'lucide-react';
+import { RotateCcw, Folder, Plus, X, Columns2, Sparkles } from 'lucide-react';
 import { shortcut } from '../platform.js';
 
 const MAX_SESSION_ROWS = 6;
+const MAX_PROJECT_ROWS = 5;
 
 /** « il y a 2 h », « hier »… (pas de dépendance : Intl natif). */
 const rtf = new Intl.RelativeTimeFormat('fr', { numeric: 'auto' });
@@ -53,8 +54,9 @@ function savedCwds(tab, version) {
  * un dossier récent, ou partir d'un terminal neuf. Affichée au lancement
  * tant qu'aucun onglet n'est ouvert ; la session enregistrée n'est pas
  * écrasée tant que l'utilisateur n'a pas choisi.
+ * `projects` (Code Mode, vide sinon) : lancer Claude directement dans un projet.
  */
-export default function StartPage({ saved, recents, home, onResume, onOpenFolder, onRemoveRecent, onNewTerminal }) {
+export default function StartPage({ saved, recents, projects, home, onOpenProject, onResume, onOpenFolder, onRemoveRecent, onNewTerminal }) {
   const primaryRef = useRef(null);
   useEffect(() => {
     primaryRef.current?.focus();
@@ -110,6 +112,26 @@ export default function StartPage({ saved, recents, home, onResume, onOpenFolder
                 )}
               </span>
             </button>
+          </section>
+        )}
+
+        {projects.length > 0 && (
+          <section className="start-section">
+            <div className="start-label">
+              Projets<span className="start-label-meta"> · lancer Claude</span>
+            </div>
+            <ul className="start-recents">
+              {projects.slice(0, MAX_PROJECT_ROWS).map((p) => (
+                <li key={p.id} className="start-recent">
+                  <button className="start-recent-open" onClick={() => onOpenProject(p)} title={p.path}>
+                    <Sparkles size={14} strokeWidth={1.5} />
+                    <span className="start-recent-name">{p.name}</span>
+                    <span className="start-path">{displayPath(p.path, home)}</span>
+                    <span className="start-recent-when">{timeAgo(p.openedAt)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
           </section>
         )}
 

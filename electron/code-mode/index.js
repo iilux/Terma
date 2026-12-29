@@ -7,6 +7,8 @@ const { ClaudeSettingsFile } = require('./claude-settings');
 const { ClaudeNotifyFeature } = require('./claude-notify');
 const { ClaudeQuotaFeature } = require('./claude-quota');
 const { ClaudeReopenFeature } = require('./claude-reopen');
+const { ClaudeProjectsFeature } = require('./claude-projects');
+const { ImageDropFeature } = require('./image-drop');
 const { NULL_NOTIFIER } = require('./notifier');
 
 // Contexte d'interface poussé par le renderer (onglet et dossier de chaque
@@ -38,6 +40,8 @@ const EMPTY_UI_CONTEXT = Object.freeze({ activePaneId: null, panes: new Map() })
  *   hookEvents               optionnel : événements du canal local utilisés
  *                            (le canal n'est ouvert que si une feature
  *                            active en déclare)
+ *   usesWorkDir              optionnel : true = écrit dans `baseDir` même sans
+ *                            canal local (le dossier est alors conservé)
  *   shouldRun(config)        optionnel : false = inutile de tourner avec
  *                            cette config (ex. toutes les sorties coupées)
  *   activate(config, ctx)    démarre la fonctionnalité
@@ -58,6 +62,7 @@ const EMPTY_UI_CONTEXT = Object.freeze({ activePaneId: null, panes: new Map() })
  *
  * `ctx` (fourni à activate) :
  *   getWindow, baseDir, channel, log, notifier (./notifier.js),
+ *   dataDir (userData), projectsDir (où créer les nouveaux projets),
  *   claudeSettings           réglages passés à Claude Code, un fragment par
  *                            feature (./claude-settings.js)
  *   send(channel, payload)   message au renderer (canaux « codeMode:* »)
@@ -69,13 +74,15 @@ class CodeModeManager {
    * @param {{
    *   getWindow: () => Electron.BrowserWindow | null,
    *   baseDir: string,
+   *   dataDir: string,
+   *   projectsDir: string,
    *   isKnownPane?: (paneId: string) => boolean,
    *   onStatus?: (id: string, status: string) => void,
    *   log?: (...args: unknown[]) => void,
    *   notifier?: import('./notifier').SystemNotifier,
    * }} options
    */
-  constructor({ getWindow, baseDir, isKnownPane, onStatus, log, notifier }) {
+  constructor({ getWindow, baseDir, dataDir, projectsDir, isKnownPane, onStatus, log, notifier }) {
     // garde-fou : ce dossier est supprimé récursivement à la désactivation
     if (path.basename(baseDir) !== 'code-mode') {
       throw new Error('CodeModeManager: baseDir doit être un dossier « code-mode »');
@@ -94,6 +101,8 @@ class CodeModeManager {
     this._ctx = Object.freeze({
       getWindow,
       baseDir,
+      dataDir,
+      projectsDir,
       channel: this.channel,
       claudeSettings: this.claudeSettings,
       log: logFn,
@@ -111,11 +120,19 @@ class CodeModeManager {
     this.register(new ClaudeNotifyFeature());
     this.register(new ClaudeQuotaFeature());
     this.register(new ClaudeReopenFeature());
+    this.register(new ClaudeProjectsFeature());
+    this.register(new ImageDropFeature());
   }
 
   register(feature) {
     feature.onStatus = (status) => this._onStatus(feature.id, status);
     this._features.set(feature.id, feature);
+  }
+
+  /** Une feature ACTIVE, pour les appels IPC qui lui sont propres ; null sinon. */
+  active(id) {
+    const feature = this._features.get(id);
+    return this.enabled && feature?.enabled ? feature : null;
   }
 
   /**
@@ -165,9 +182,11 @@ class CodeModeManager {
 
     // … et se ferme une fois que plus personne ne l'utilise
     if (!needChannel) this.channel.stop();
-    // le dossier ne sert qu'aux features du canal : sans elles, rien de généré
-    // ne doit traîner, restes d'un crash compris
-    if (!needChannel) this._removeWorkDir();
+    // sans feature qui s'en sert, rien de généré ne doit traîner, restes d'un
+    // crash compris
+    const needWorkDir =
+      needChannel || plan.some(({ feature, wanted }) => wanted && feature.usesWorkDir === true);
+    if (!needWorkDir) this._removeWorkDir();
   }
 
   /**

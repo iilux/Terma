@@ -14,8 +14,8 @@ const BEL = String.fromCharCode(7);  // BEL \x07
  * Code Mode (opt-in) : wrapper `claude` qui ajoute les hooks générés par
  * Terma via `--settings`, sans toucher aux réglages Claude de l'utilisateur
  * (Claude cumule les hooks de toutes les sources). Ces blocs sont présents
- * dans les intégrations mais INERTES tant que TERMA_CLAUDE_SETTINGS et
- * TERMA_CLAUDE_REOPEN sont absents, c'est-à-dire tant que le Code Mode est
+ * dans les intégrations mais INERTES tant que TERMA_CLAUDE_SETTINGS,
+ * TERMA_CLAUDE_REOPEN et TERMA_CLAUDE_PROJECTS sont absents, c'est-à-dire tant que le Code Mode est
  * éteint : aucune fonction n'est alors définie. Ils ne remplacent jamais un
  * alias ou une fonction `claude` de l'utilisateur, et s'effacent devant un
  * `--settings` explicite ou un fichier de hooks disparu (Code Mode désactivé
@@ -23,10 +23,17 @@ const BEL = String.fromCharCode(7);  // BEL \x07
  *
  * Avec TERMA_CLAUDE_REOPEN, le wrapper émet aussi une séquence OSC privée
  * (7717, lue par TerminalView.jsx) : « Claude est lancé dans ce panneau ».
+ *
+ * Avec TERMA_CLAUDE_PROJECTS (dossier écrit par code-mode/claude-projects.js),
+ * il cherche le dossier courant dans `index` (« <id> <dossier> » par ligne, le
+ * plus précis gagne). Dans un projet, Claude reçoit les outils de mémoire de
+ * Terma à la place de sa mémoire automatique. `--opt=valeur` et non
+ * `--opt valeur` : ces options acceptent plusieurs valeurs et avaleraient le
+ * prompt passé en argument.
  */
 const POWERSHELL_CLAUDE_WRAPPER = [
   '  # Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
-  '  if (($env:TERMA_CLAUDE_SETTINGS -or $env:TERMA_CLAUDE_REOPEN) -and -not (Test-Path Alias:claude) -and -not (Test-Path Function:claude)) {',
+  '  if (($env:TERMA_CLAUDE_SETTINGS -or $env:TERMA_CLAUDE_REOPEN -or $env:TERMA_CLAUDE_PROJECTS) -and -not (Test-Path Alias:claude) -and -not (Test-Path Function:claude)) {',
   '    function global:claude {',
   '      $real = Get-Command -Name claude -CommandType Application, ExternalScript -ErrorAction SilentlyContinue | Select-Object -First 1',
   '      if (-not $real) {',
@@ -34,12 +41,30 @@ const POWERSHELL_CLAUDE_WRAPPER = [
   '        return',
   '      }',
   '      if ($env:TERMA_CLAUDE_REOPEN) { [Console]::Write("$([char]27)]7717;claude$([char]27)\\") }',
+  '      $extra = @()',
   "      $own = @($args | Where-Object { \"$_\" -eq '--settings' -or \"$_\" -like '--settings=*' }).Count -gt 0",
   '      $file = $env:TERMA_CLAUDE_SETTINGS',
-  '      if (-not $own -and $file -and (Test-Path -LiteralPath $file)) {',
-  '        & $real.Source --settings $file @args',
+  "      if (-not $own -and $file -and (Test-Path -LiteralPath $file)) { $extra += @('--settings', $file) }",
+  '      $mcp = $null',
+  "      if ($env:TERMA_CLAUDE_PROJECTS) { $index = Join-Path $env:TERMA_CLAUDE_PROJECTS 'index' } else { $index = $null }",
+  '      if ($index -and (Test-Path -LiteralPath $index)) {',
+  "        $here = (Get-Location).ProviderPath.TrimEnd('\\') + '\\'",
+  '        $best = 0',
+  '        foreach ($line in [System.IO.File]::ReadAllLines($index)) {',
+  "          $id, $root = $line -split ' ', 2",
+  "          if ($root -and $root.Length -gt $best -and $here.StartsWith($root.TrimEnd('\\') + '\\', [System.StringComparison]::OrdinalIgnoreCase)) {",
+  '            $best = $root.Length',
+  '            $mcp = Join-Path $env:TERMA_CLAUDE_PROJECTS "$id.mcp.json"',
+  '          }',
+  '        }',
+  '      }',
+  '      if ($mcp -and (Test-Path -LiteralPath $mcp)) {',
+  '        $extra += @("--mcp-config=$mcp", "--allowedTools=mcp__terma")',
+  '        $before = $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY',
+  "        $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = '1'",
+  '        try { & $real.Source @extra @args } finally { $env:CLAUDE_CODE_DISABLE_AUTO_MEMORY = $before }',
   '      } else {',
-  '        & $real.Source @args',
+  '        & $real.Source @extra @args',
   '      }',
   '    }',
   '  }',
@@ -49,19 +74,35 @@ const POWERSHELL_CLAUDE_WRAPPER = [
 const POSIX_CLAUDE_WRAPPER = [
   '',
   '# Code Mode (opt-in) : wrapper `claude` (voir pty-manager.js de Terma).',
-  'if [ -n "${TERMA_CLAUDE_SETTINGS:-}${TERMA_CLAUDE_REOPEN:-}" ] && ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then',
+  'if [ -n "${TERMA_CLAUDE_SETTINGS:-}${TERMA_CLAUDE_REOPEN:-}${TERMA_CLAUDE_PROJECTS:-}" ] && ! alias claude >/dev/null 2>&1 && ! typeset -f claude >/dev/null 2>&1; then',
   '  function claude {',
-  '    local _terma_arg',
+  '    local _terma_arg _terma_own="" _terma_line _terma_root _terma_best="" _terma_mcp="" _terma_here',
   '    if [ -n "${TERMA_CLAUDE_REOPEN:-}" ] && [ -t 1 ]; then',
   "      printf '\\033]7717;claude\\033\\\\'",
   '    fi',
   '    for _terma_arg in "$@"; do',
   '      case "$_terma_arg" in',
-  '        --settings|--settings=*) command claude "$@"; return ;;',
+  '        --settings|--settings=*) _terma_own=1 ;;',
   '      esac',
   '    done',
-  '    if [ -f "${TERMA_CLAUDE_SETTINGS:-}" ]; then',
-  '      command claude --settings "$TERMA_CLAUDE_SETTINGS" "$@"',
+  '    if [ -z "$_terma_own" ] && [ -f "${TERMA_CLAUDE_SETTINGS:-}" ]; then',
+  '      set -- --settings "$TERMA_CLAUDE_SETTINGS" "$@"',
+  '    fi',
+  '    if [ -f "${TERMA_CLAUDE_PROJECTS:-}/index" ]; then',
+  '      _terma_here="$(pwd -P)/"',
+  '      while IFS= read -r _terma_line; do',
+  '        _terma_root="${_terma_line#* }"',
+  '        case "$_terma_here" in',
+  '          "$_terma_root"/*)',
+  '            if [ "${#_terma_root}" -gt "${#_terma_best}" ]; then',
+  '              _terma_best="$_terma_root"',
+  '              _terma_mcp="$TERMA_CLAUDE_PROJECTS/${_terma_line%% *}.mcp.json"',
+  '            fi ;;',
+  '        esac',
+  '      done < "$TERMA_CLAUDE_PROJECTS/index"',
+  '    fi',
+  '    if [ -n "$_terma_mcp" ] && [ -f "$_terma_mcp" ]; then',
+  '      CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 command claude "--mcp-config=$_terma_mcp" --allowedTools=mcp__terma "$@"',
   '    else',
   '      command claude "$@"',
   '    fi',

@@ -6,6 +6,7 @@
  */
 export const platform = window.terma?.platform || 'win32';
 export const isMac = platform === 'darwin';
+export const isWindows = platform === 'win32';
 
 /** La touche de commande de l'app est-elle enfoncée ? (Cmd sur mac, Ctrl sinon) */
 export function isMod(e) {
