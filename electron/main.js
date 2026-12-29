@@ -724,6 +724,74 @@ ipcMain.on('codeMode:context', (e, payload) => {
   codeMode?.setUiContext(payload);
 });
 
+/* ----------------- IPC : projets et mémoire (Code Mode) ------------------ */
+// Le renderer ne désigne jamais un chemin : un projet se nomme par son id, un
+// dossier s'ajoute par la boîte de dialogue du système. Rien ne répond tant que
+// la fonctionnalité est éteinte. Réponse : { ok } ou { error, code }.
+function handleProjects(name, fn) {
+  ipcMain.handle(`projects:${name}`, async (e, ...args) => {
+    if (!isFromMainWindow(e)) return { error: 'Refusé.' };
+    const projects = codeMode?.active('claude-projects');
+    if (!projects) return { error: 'Les projets sont désactivés (Paramètres › Code Mode).' };
+    try {
+      return { ok: (await fn(projects, ...args)) ?? null };
+    } catch (err) {
+      if (err?.name !== 'MemoryError') console.error(`[projects] ${name}:`, err);
+      return { error: err?.message || 'Erreur inconnue.', code: err?.code || null };
+    }
+  });
+}
+
+// dossier choisi dans la boîte de dialogue, en attente de confirmation
+let pendingFolder = null;
+
+handleProjects('list', (projects) => ({ ...projects.list(), home: os.homedir() }));
+handleProjects('create', (projects, name) => projects.create(name));
+handleProjects('pick', async (projects) => {
+  pendingFolder = null;
+  const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+    title: 'Ajouter un dossier comme projet',
+    properties: ['openDirectory'],
+  });
+  if (canceled || filePaths.length === 0) return null;
+  const info = projects.inspect(filePaths[0]);
+  pendingFolder = info.path;
+  return info;
+});
+handleProjects('confirmPick', (projects, options) => {
+  const folder = pendingFolder;
+  pendingFolder = null;
+  if (!folder) throw new Error('Choisis d’abord un dossier.');
+  return projects.add(folder, { importClaude: options?.importClaude === true });
+});
+handleProjects('remove', (projects, id) => projects.remove(id));
+handleProjects('open', (projects, id) => projects.open(id));
+handleProjects('reveal', (projects, scope) => shell.openPath(projects.folderOf(scope)));
+handleProjects('notes', (projects, scope) => projects.notes(scope));
+handleProjects('readNote', (projects, scope, name) => projects.readNote(scope, name));
+handleProjects('writeNote', (projects, scope, change) =>
+  projects.writeNote(scope, {
+    name: change?.name,
+    content: String(change?.content ?? ''),
+    summary: String(change?.summary ?? ''),
+    revision: typeof change?.revision === 'string' ? change.revision : null,
+  })
+);
+handleProjects('removeNote', (projects, scope, name) => projects.removeNote(scope, name));
+handleProjects('watch', (projects, scope) => projects.watch(scope));
+handleProjects('unwatch', (projects) => projects.unwatch());
+
+// image glissée sans fichier durable : copie privée, chemin renvoyé au renderer
+ipcMain.handle('drop:saveImage', (e, bytes) => {
+  if (!isFromMainWindow(e)) return null;
+  try {
+    return codeMode?.active('image-drop')?.save(bytes) || null;
+  } catch (err) {
+    console.error('[drop] copie impossible:', err);
+    return null;
+  }
+});
+
 /* ------------------------------- IPC : shell ----------------------------- */
 ipcMain.on('shell:openExternal', (_e, url) => {
   if (typeof url === 'string' && /^https?:\/\//i.test(url)) shell.openExternal(url);
@@ -781,6 +849,8 @@ app.whenReady().then(() => {
   codeMode = new CodeModeManager({
     getWindow: () => mainWindow,
     baseDir: path.join(userData(), 'code-mode'),
+    dataDir: userData(),
+    projectsDir: path.join(app.getPath('documents'), 'Terma'),
     // dernier filtre des événements reçus : le panneau doit avoir un pty vivant
     isKnownPane: (paneId) => !!ptyManager?.has(paneId),
     // traces en dev uniquement (id de panneau abrégé + type d'événement)

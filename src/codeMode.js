@@ -100,6 +100,35 @@ export const CODE_MODE_FEATURES = [
     ],
     statusLabels: {},
   },
+  {
+    id: 'claude-projects',
+    label: 'Projets et mémoire',
+    hint: 'Lance Claude directement dans un projet. Il y note lui-même ce qui est important, dans une mémoire que tu vois sous forme de carte.',
+    options: [
+      {
+        key: 'projects',
+        label: 'Bouton Projets dans la barre de titre',
+        default: true,
+      },
+    ],
+    statusLabels: {
+      error:
+        'Impossible de préparer les projets (détails dans la console de Terma) : Claude n’aura pas accès à leur mémoire.',
+    },
+  },
+  {
+    id: 'image-drop',
+    label: 'Images',
+    hint: 'Glisse une image sur un terminal pour la joindre à ton message à Claude.',
+    options: [
+      {
+        key: 'drop',
+        label: 'Glisser-déposer dans les terminaux',
+        default: true,
+      },
+    ],
+    statusLabels: {},
+  },
 ];
 
 function defaultFeatureConfig(feature) {
@@ -187,6 +216,16 @@ export function codeModeQuotaOn(codeMode) {
 /** Faut-il relancer Claude dans les panneaux restaurés où il tournait ? */
 export function codeModeReopenOn(codeMode) {
   return !!codeMode?.enabled && codeMode.features?.['claude-reopen']?.reopen === true;
+}
+
+/** Les projets (page Projets, mémoire de Claude) sont-ils demandés ? */
+export function codeModeProjectsOn(codeMode) {
+  return !!codeMode?.enabled && codeMode.features?.['claude-projects']?.projects === true;
+}
+
+/** Peut-on glisser une image sur un terminal ? */
+export function codeModeDropOn(codeMode) {
+  return !!codeMode?.enabled && codeMode.features?.['image-drop']?.drop === true;
 }
 
 /**

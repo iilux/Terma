@@ -28,9 +28,11 @@ import ThemesPanel from './components/ThemesPanel.jsx';
 import SearchBar from './components/SearchBar.jsx';
 import UpdateBanner from './components/UpdateBanner.jsx';
 import StartPage from './components/StartPage.jsx';
+import ProjectsView from './components/projects/ProjectsView.jsx';
 import { useTabs, newId } from './hooks/useTabs.js';
 import { useSession } from './hooks/useSession.js';
 import { useUpdate } from './hooks/useUpdate.js';
+import { useBlockStrayDrops } from './hooks/useFileDrop.js';
 import { deserializeNode, leavesOf, makeLeaf, findLeaf } from './hooks/paneTree.js';
 import { useThemes } from './themes/useThemes.js';
 import { normalizeTheme } from './themes/themeHost.js';
@@ -42,6 +44,8 @@ import {
   codeModeIndicatorOn,
   codeModeQuotaOn,
   codeModeReopenOn,
+  codeModeProjectsOn,
+  codeModeDropOn,
   needsAck,
   strongestState,
 } from './codeMode.js';
@@ -163,6 +167,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [projectsOpen, setProjectsOpen] = useState(false); // Code Mode : page Projets
   const [renamingId, setRenamingId] = useState(null);
   const [previewTheme, setPreviewTheme] = useState(null);
   const [toast, setToast] = useState(null);
@@ -217,6 +222,8 @@ export default function App() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useBlockStrayDrops();
 
   /* ---------------------------- mises à jour ------------------------------ */
   const patchSettings = useCallback((patch) => setSettings((s) => ({ ...s, ...patch })), []);
@@ -602,6 +609,75 @@ export default function App() {
     window.terma?.recents?.remove(cwd);
     setStartPage((sp) => (sp ? { ...sp, recents: sp.recents.filter((r) => r.path !== cwd) } : sp));
   }, []);
+
+  /* ----------------------- Code Mode : projets ---------------------------- */
+  const projectsOn = codeModeProjectsOn(settings.codeMode);
+  useEffect(() => {
+    if (!projectsOn) setProjectsOpen(false);
+  }, [projectsOn]);
+
+  // refuse de fermer tant qu'une note est en cours d'écriture (voir ProjectsView)
+  const projectsGuardRef = useRef(null);
+  const projectsOpenRef = useRef(projectsOpen);
+  projectsOpenRef.current = projectsOpen;
+  const closeProjects = useCallback(() => {
+    if (!projectsOpenRef.current) return;
+    if (projectsGuardRef.current && !projectsGuardRef.current()) return;
+    setProjectsOpen(false);
+    // une fois la page retirée, le clavier revient au terminal
+    requestAnimationFrame(() => activeHandle()?.focus());
+  }, [activeHandle]);
+  // onglet ouvert ou activé autrement (raccourci, notification) : on le montre
+  useEffect(() => {
+    closeProjects();
+  }, [activeId, closeProjects]);
+
+  // projets proposés sur la page d'accueil, relus à chaque fois qu'elle s'affiche
+  const [startProjects, setStartProjects] = useState([]);
+  const onStartPage = !!startPage;
+  useEffect(() => {
+    if (!booted || !projectsOn || !onStartPage) {
+      setStartProjects([]);
+      return undefined;
+    }
+    let cancelled = false;
+    window.terma?.projects?.list().then((res) => {
+      if (!cancelled && res?.ok) setStartProjects(res.ok.projects.filter((p) => p.exists));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [booted, projectsOn, onStartPage]);
+
+  /** Nouvel onglet dans le dossier du projet ; `claude` y est tapé au premier prompt. */
+  const openProjectTab = useCallback(
+    (project, { claude }) => {
+      openTab({
+        cwd: project.path,
+        title: project.name,
+        restore: claude ? { claude: true } : null,
+      });
+      setStartPage(null);
+      setProjectsOpen(false);
+    },
+    [openTab]
+  );
+  const handleLaunchProject = useCallback(
+    (project) => openProjectTab(project, { claude: true }),
+    [openProjectTab]
+  );
+  const handleProjectTerminal = useCallback(
+    (project) => openProjectTab(project, { claude: false }),
+    [openProjectTab]
+  );
+  const handleStartProject = useCallback(
+    async (project) => {
+      const res = await window.terma.projects.open(project.id);
+      if (res.error) showToast(res.error);
+      else handleLaunchProject(res.ok);
+    },
+    [handleLaunchProject, showToast]
+  );
 
   /** Nouvel onglet dans le même dossier que le panneau actif de `tabId`. */
   const duplicateTab = useCallback(
@@ -1060,12 +1136,18 @@ export default function App() {
         onOpenAppMenu={openAppMenu}
         quotaVisible={codeModeQuotaOn(settings.codeMode) && !!claudeQuota?.available}
         quota={claudeQuota?.quota || null}
+        projectsVisible={projectsOn}
+        projectsOpen={projectsOpen}
+        onToggleProjects={() => (projectsOpen ? closeProjects() : setProjectsOpen(true))}
       >
         <TabBar
           tabs={tabs}
           activeId={activeId}
           renamingId={renamingId}
-          onActivate={setActiveId}
+          onActivate={(id) => {
+            setActiveId(id);
+            closeProjects();
+          }}
           onClose={closeTab}
           onNewTab={handleNewTab}
           onMoveTab={moveTab}
@@ -1086,6 +1168,7 @@ export default function App() {
             key={tab.id}
             tab={tab}
             visible={tab.id === activeId}
+            inert={projectsOpen}
             termSettings={termSettings}
             termTheme={effectiveTermTheme}
             onCwd={(paneId, cwd) => handleCwd(tab.id, paneId, cwd)}
@@ -1093,6 +1176,8 @@ export default function App() {
             onFocusPane={handleFocusPane}
             onPaneInput={handlePaneInput}
             paneStates={indicatorOn ? paneStates : null}
+            dropEnabled={codeModeDropOn(settings.codeMode)}
+            onDropError={showToast}
             onRatioChange={setPaneRatio}
             registerHandle={registerHandle}
             unregisterHandle={unregisterHandle}
@@ -1103,8 +1188,10 @@ export default function App() {
             <StartPage
               saved={startPage.saved}
               recents={startPage.recents}
+              projects={startProjects}
               home={startPage.home}
               onResume={handleStartResume}
+              onOpenProject={handleStartProject}
               onOpenFolder={handleStartOpenFolder}
               onRemoveRecent={handleRemoveRecent}
               onNewTerminal={handleStartNew}
@@ -1112,6 +1199,18 @@ export default function App() {
           ) : (
             <div className="empty-stack" />
           ))}
+
+        {projectsOpen && (
+          <ProjectsView
+            theme={termTheme}
+            guardRef={projectsGuardRef}
+            escapeOff={settingsOpen || themesOpen || !!menu}
+            onLaunch={handleLaunchProject}
+            onOpenTerminal={handleProjectTerminal}
+            onClose={closeProjects}
+            showToast={showToast}
+          />
+        )}
 
         {searchOpen && (
           <SearchBar

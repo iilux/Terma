@@ -6,6 +6,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { isMac } from '../platform.js';
+import { useFileDrop } from '../hooks/useFileDrop.js';
 
 const RESTORE_BANNER = '\x1b[90m\x1b[3m— session restaurée —\x1b[0m\r\n\r\n';
 
@@ -30,6 +31,7 @@ const SEARCH_DECORATIONS = {
  * `visible` : l'onglet qui contient ce panneau est affiché.
  * `focused` : ce panneau est le panneau actif de son onglet.
  * `showFocusRing` : entoure le panneau actif (seulement si l'onglet est divisé).
+ * `dropEnabled` : on peut y glisser des images (Code Mode).
  */
 export default function TerminalView({
   paneId,
@@ -45,6 +47,8 @@ export default function TerminalView({
   onContextMenu,
   onFocusPane,
   onInput,
+  dropEnabled,
+  onDropError,
   registerHandle,
   unregisterHandle,
 }) {
@@ -375,6 +379,16 @@ export default function TerminalView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* ------------------ Code Mode : glisser-déposer une image ---------------- */
+  const dropping = useFileDrop(containerRef, dropEnabled, {
+    // paste() et non pty.write : Claude reconnaît un chemin d'image collé
+    paste: (text) => {
+      termRef.current?.paste(text);
+      termRef.current?.focus();
+    },
+    onError: (text) => onDropError?.(text),
+  });
+
   /* ---------------- thème appliqué à chaud (sans redémarrage) -------------- */
   useEffect(() => {
     if (termRef.current && termTheme) {
@@ -402,7 +416,9 @@ export default function TerminalView({
   return (
     <div
       className={
-        'terminal-pane' + (showFocusRing && focused ? ' focused' : '')
+        'terminal-pane' +
+        (showFocusRing && focused ? ' focused' : '') +
+        (dropping ? ' dropping' : '')
       }
       ref={containerRef}
     />

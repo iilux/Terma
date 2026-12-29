@@ -229,6 +229,13 @@ button:focus {
   background: var(--hover);
   color: var(--text-bright);
 }
+.icon-btn.on {
+  background: var(--hover-strong);
+  color: var(--text-bright);
+}
+.icon-btn:focus-visible {
+  outline: 1px solid var(--accent);
+}
 
 /* Code Mode : quota Claude, à gauche du bouton Paramètres. Les couleurs
    (vert, orange, rouge) ont un sens : elles ne suivent pas le thème. */
@@ -519,6 +526,21 @@ button:focus {
 .terminal-pane .xterm {
   width: 100%;
   height: 100%;
+}
+
+/* Code Mode : une image survole le panneau */
+.terminal-pane.dropping::after {
+  content: 'Dépose pour joindre';
+  position: absolute;
+  inset: 4px;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--accent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--text-bright);
+  pointer-events: none;
 }
 
 /* Poignées de redimensionnement entre panneaux */
@@ -1534,5 +1556,517 @@ input[type='range'].slider::-webkit-slider-thumb:hover {
   .start-resume-row .start-path,
   .start-recent-open .start-path {
     display: none;
+  }
+}
+
+/* ===================== Page Projets (Code Mode) ========================== */
+/* Recouvre la zone des terminaux : projets | carte des notes | note ouverte */
+.projects-view {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  background: var(--bg);
+  outline: none;
+}
+.app.has-bg .projects-view {
+  background: color-mix(in srgb, var(--bg) 90%, transparent);
+  backdrop-filter: blur(24px);
+}
+
+.projects-side {
+  flex: none;
+  width: 236px;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 8px;
+  border-right: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.projects-side-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 14px 0 4px;
+  padding-left: 8px;
+}
+.projects-side-head .start-label {
+  flex: 1;
+  margin: 0;
+}
+.projects-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.projects-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 6px 0 8px;
+  border-radius: 8px;
+  color: var(--text-dim);
+  text-align: left;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.projects-item:hover {
+  background: var(--hover);
+}
+.projects-item.on {
+  background: var(--hover-strong);
+  color: var(--text-bright);
+}
+.projects-item > svg,
+.projects-item-open > svg {
+  flex: none;
+}
+.projects-item-open {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+}
+.projects-item:focus-visible,
+.projects-item-open:focus-visible {
+  outline: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.projects-item-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12.5px;
+}
+.projects-item-name.missing {
+  text-decoration: line-through;
+  color: var(--text-faint);
+}
+.projects-count {
+  min-width: 16px;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.projects-item-launch {
+  color: var(--accent);
+}
+
+.projects-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+}
+.projects-form-title {
+  color: var(--text-bright);
+  font-size: 12.5px;
+}
+.projects-hint {
+  padding: 2px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.projects-list > .projects-hint {
+  padding: 6px 8px;
+}
+.projects-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.projects-check input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+.projects-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.projects-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 12px;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+.projects-btn:hover {
+  background: color-mix(in srgb, var(--text-bright) 8%, var(--panel));
+}
+.projects-btn.primary {
+  border-color: color-mix(in srgb, var(--accent) 45%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  color: var(--text-bright);
+}
+.projects-btn.primary:hover {
+  background: color-mix(in srgb, var(--accent) 26%, var(--panel));
+}
+.projects-btn.danger {
+  color: var(--danger);
+}
+.projects-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.projects-btn:focus-visible {
+  outline: 1px solid var(--accent);
+}
+
+.projects-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.projects-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 10px 10px 16px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.projects-head .projects-btn {
+  margin-right: 4px;
+}
+.projects-head-text {
+  flex: 1;
+  min-width: 0;
+}
+.projects-title {
+  margin: 0 0 2px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-bright);
+}
+.projects-confirm {
+  margin: 10px 14px 0;
+}
+.projects-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.projects-map {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.projects-tools {
+  position: absolute;
+  top: 10px;
+  left: 14px;
+  right: 14px;
+  z-index: 2;
+  display: flex;
+  gap: 6px;
+  pointer-events: none; /* la carte reste saisissable à côté */
+}
+.projects-tools > * {
+  pointer-events: auto;
+}
+.projects-search {
+  flex: 0 1 190px;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel);
+  color: var(--text-dim);
+}
+.projects-search:focus-within {
+  border-color: var(--accent);
+}
+.projects-search input {
+  width: 100%;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 12px;
+}
+.projects-results {
+  position: absolute;
+  top: 44px;
+  left: 14px;
+  z-index: 2;
+  width: min(270px, calc(100% - 28px));
+  max-height: calc(100% - 60px);
+  margin: 0;
+  padding: 4px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+}
+.projects-results button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  text-align: left;
+  font-size: 12.5px;
+  color: var(--text-bright);
+}
+.projects-results button:hover,
+.projects-results button:focus-visible {
+  background: var(--hover-strong);
+}
+.projects-results small {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.projects-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 50px 30px 20px;
+  text-align: center;
+  color: var(--text-dim);
+}
+.projects-empty p {
+  margin: 0;
+  max-width: 340px;
+  line-height: 1.5;
+}
+.projects-empty p:first-child {
+  color: var(--text-bright);
+}
+.projects-body > .projects-empty {
+  position: static;
+  flex: 1;
+}
+
+.memory-graph {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.memory-graph canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.memory-graph canvas:active {
+  cursor: grabbing;
+}
+.memory-graph-zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--panel);
+}
+
+/* Note ouverte */
+.note-panel {
+  flex: none;
+  width: min(380px, 46%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 12px 14px;
+  border-left: 1px solid var(--border-soft);
+  background: var(--panel-2);
+}
+.note-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.note-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-bright);
+  overflow-wrap: anywhere;
+}
+.note-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  user-select: text;
+}
+.note-summary {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-soft);
+  line-height: 1.5;
+  color: var(--text-dim);
+}
+.note-input {
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text-bright);
+  font: inherit;
+  font-size: 12.5px;
+}
+.note-input:focus {
+  border-color: var(--accent);
+}
+.note-input.title {
+  flex: 1;
+  margin-right: 4px;
+}
+.note-input.area {
+  flex: 1;
+  min-height: 80px;
+  padding: 9px;
+  resize: none;
+  line-height: 1.55;
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Menlo', monospace;
+  font-size: 12px;
+}
+.note-input::placeholder,
+.projects-search input::placeholder {
+  color: var(--text-dim);
+  opacity: 0.75;
+}
+.note-error {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.note-link {
+  display: inline;
+  color: var(--accent);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.note-link:hover,
+.note-link:focus-visible {
+  text-decoration: underline;
+}
+.note-text {
+  font-size: 12.5px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.note-text h3,
+.note-text h4,
+.note-text h5 {
+  margin: 16px 0 6px;
+  font-weight: 600;
+  color: var(--text-bright);
+}
+.note-text h3 {
+  font-size: 14px;
+}
+.note-text h4 {
+  font-size: 13px;
+}
+.note-text h5 {
+  font-size: 12.5px;
+}
+.note-text > :first-child {
+  margin-top: 0;
+}
+.note-text p {
+  margin: 0 0 9px;
+  white-space: pre-line;
+}
+.note-text ul {
+  margin: 0 0 9px;
+  padding-left: 17px;
+}
+.note-text blockquote {
+  margin: 0 0 9px;
+  padding-left: 10px;
+  border-left: 2px solid var(--border);
+  color: var(--text-dim);
+  white-space: pre-line;
+}
+.note-text code,
+.note-text pre {
+  font-family: 'JetBrains Mono', 'Cascadia Code', 'Menlo', monospace;
+  font-size: 11.5px;
+  background: var(--hover);
+  border-radius: 5px;
+}
+.note-text code {
+  padding: 1px 5px;
+}
+.note-text pre {
+  margin: 0 0 9px;
+  padding: 9px 10px;
+  overflow-x: auto;
+}
+.note-backlinks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-soft);
+}
+.note-backlinks .start-label {
+  margin: 0 0 2px;
+}
+
+@media (max-width: 860px) {
+  .projects-side {
+    width: 180px;
   }
 }

@@ -12,6 +12,7 @@
     "build": "vite build",
     "rebuild": "electron-rebuild -f -w node-pty",
     "icons": "electron scripts/generate-icons.js",
+    "test": "node --test tests/*.test.js",
     "dist": "npm run build && electron-builder",
     "postinstall": "patch-package && electron-rebuild -f -w node-pty"
   },

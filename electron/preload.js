@@ -1,6 +1,6 @@
 'use strict';
 
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 /**
  * Pont sécurisé renderer <-> main.
@@ -108,6 +108,33 @@ contextBridge.exposeInMainWorld('terma', {
     onFocusPane: (cb) => subscribe('codeMode:focusPane', cb),
     // quota Claude : { id, available, quota: { fiveHour, sevenDay, receivedAt } | null }
     onQuota: (cb) => subscribe('codeMode:quota', cb),
+  },
+
+  // Code Mode : projets et mémoire. Réponses : { ok } ou { error, code }.
+  // `scope` : 'global' ou l'id d'un projet (jamais un chemin).
+  projects: {
+    list: () => ipcRenderer.invoke('projects:list'),
+    create: (name) => ipcRenderer.invoke('projects:create', name),
+    // boîte de dialogue OS, puis confirmation du dossier choisi
+    pick: () => ipcRenderer.invoke('projects:pick'),
+    confirmPick: (options) => ipcRenderer.invoke('projects:confirmPick', options),
+    remove: (id) => ipcRenderer.invoke('projects:remove', id),
+    open: (id) => ipcRenderer.invoke('projects:open', id),
+    reveal: (scope) => ipcRenderer.invoke('projects:reveal', scope),
+    notes: (scope) => ipcRenderer.invoke('projects:notes', scope),
+    readNote: (scope, name) => ipcRenderer.invoke('projects:readNote', scope, name),
+    writeNote: (scope, change) => ipcRenderer.invoke('projects:writeNote', scope, change),
+    removeNote: (scope, name) => ipcRenderer.invoke('projects:removeNote', scope, name),
+    watch: (scope) => ipcRenderer.invoke('projects:watch', scope),
+    unwatch: () => ipcRenderer.invoke('projects:unwatch'),
+    onChanged: (cb) => subscribe('codeMode:memoryChanged', cb),
+  },
+
+  // Code Mode : fichiers glissés sur un terminal
+  drop: {
+    // '' si le fichier n'existe pas sur le disque (image d'un navigateur)
+    pathOf: (file) => webUtils.getPathForFile(file),
+    saveImage: (bytes) => ipcRenderer.invoke('drop:saveImage', bytes),
   },
 
   clipboard: {
