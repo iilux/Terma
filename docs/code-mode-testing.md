@@ -74,11 +74,36 @@ Quit Terma completely each time (not just the window, if it stays in the backgro
 | O.5 | Export a tab where Claude is open, then import the file | Claude is not started. |
 | O.6 | Windows: O.1 and O.2 with PowerShell | Same results. |
 
+## 2d. Projects and memory (both OS)
+
+`npm test` covers the storage, the memory server and the zsh/bash wrappers. By hand:
+
+| # | Action | Expected |
+|---|---|---|
+| P.1 | Projects button → `+`, type a name, Create | The folder exists in `Documents/Terma`, with `.terma/memory/` inside. |
+| P.2 | Launch Claude, accept the folder trust question | A tab opens in that folder and `claude` starts. `/mcp` lists `terma` as connected. |
+| P.3 | Tell Claude a decision about this project, and a preference that applies to all your projects | It writes the first in the project and the second in the global memory. Both maps update live. |
+| P.4 | Open another project, launch Claude and ask what it knows | It knows the global note, not the first project's notes. |
+| P.5 | Edit a note while Claude changes the same one, then save | Terma says the note has changed and asks which version to keep. |
+| P.6 | Add an existing Git repository, add a note, run `git status` | Nothing new to commit. |
+| P.7 | `cd` outside any project, run `claude`, then `/mcp` | No `terma` server. |
+| P.8 | Remove a project from the list | It leaves the list; its folder and notes are still there. |
+| P.9 | Windows: P.1 to P.4 with PowerShell, then with Git Bash | Same results. |
+
+## 2e. Dropping images (both OS)
+
+| # | Action | Expected |
+|---|---|---|
+| D.1 | Drop an image file whose name has spaces and an apostrophe on a pane running `claude` | The pane is outlined during the drag, then Claude attaches the image. Nothing is submitted. |
+| D.2 | Drag an image from a web page | Same result. |
+| D.3 | Drop a file on the title bar or on the Projects page | Nothing happens. |
+| D.4 | Turn the option (or Code Mode) off, redo D.1 | No outline, nothing is pasted. |
+
 ## 3. Robustness and cleanup (both OS)
 
 | # | Action | Expected |
 |---|---|---|
-| 3.1 | Turn Code Mode OFF | Dots disappear, open notifications and the badge are removed, `<data>/code-mode` no longer exists. |
+| 3.1 | Turn Code Mode OFF | Dots disappear, open notifications and the badge are removed, `<data>/code-mode` no longer exists. The Projects button is gone; the notes are still on disk. |
 | 3.2 | In a tab opened *before* 3.1, run `claude` and ask something | Claude works normally: no error, nothing printed by the hooks (the wrapper sees the settings file is gone and does not pass it). |
 | 3.3 | New tab after 3.1 | `type claude` / `Get-Command claude` → the real binary, no `TERMA_*` variable. |
 | 3.4 | Re-enable Code Mode, new tab | Everything works again (sections 1 and 2). |

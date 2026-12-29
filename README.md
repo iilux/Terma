@@ -24,7 +24,7 @@ Terma is a minimal, customizable terminal emulator: tabs, split panes, declarati
 - **Search** in the scrollback buffer (`Ctrl+Shift+F`), clickable links, copy/paste.
 - **WebGL rendering** via xterm.js for smooth scrolling.
 - **Integrations (opt-in)** — optional modules, all disabled by default. First one: Discord Rich Presence (see below).
-- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. Know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification, keep an eye on your Claude subscription quota, and get Claude reopened when you restore a session (see below).
+- **Code Mode (opt-in)** — optional features for AI coding agents, off by default. Know when Claude Code has finished or is waiting for you, with a tab indicator and a native notification, keep an eye on your Claude subscription quota, get Claude reopened when you restore a session, organise your work in projects where Claude keeps its own memory (shown as a map of linked notes), and drop images into the conversation (see below).
 - **Update check** — once a day at most, Terma reads the latest published version from its own `main` branch and offers a download link. It never downloads or installs anything by itself, and the check can be turned off in Settings.
 
 ## Integrations
@@ -78,9 +78,30 @@ If Claude Code was open in a pane when Terma was closed, restoring the session (
 - `claude` is typed once, at the first prompt, when the pane is first displayed: a background tab gets it when you open that tab. Pressing a key before that cancels it, and nothing is run if the folder no longer exists.
 - Exported `.termasession` files never start anything when imported.
 
+### Projects and memory
+
+The **Projects** button in the title bar (and the start page) lists your projects. Create one (a folder is made in `Documents/Terma`) or add an existing folder, then **Launch Claude**: a tab opens in the right folder with `claude` running, aware of the project's memory. It can be turned off in Settings → Code Mode.
+
+- **Project memory** lives in the project itself, in `.terma/memory/`. **Global memory**, shared by all your projects, lives in `<data>/memory/`. Both are plain Markdown files linked with `[[note name]]`, so any editor (or Obsidian) can open them.
+- **The map** shows one dot per note and one line per link, and updates live while Claude writes. Click a note to read, edit or delete it. A hollow dot is a global note, a dashed one is a note that is linked but not written yet.
+- **Claude takes the notes itself.** In a registered project, the `claude` wrapper adds a small local [MCP](https://modelcontextprotocol.io) server (`memory-server.js`, run by Terma's own executable, no network) with five tools: overview, read, search, write and delete. Claude writes to the project by default, and to the global memory only for what applies everywhere. These tools are pre-approved; nothing else is.
+- Claude Code's built-in auto memory is turned off for those sessions only, so that there is a single memory. When you add a folder that already has one, Terma offers to copy it.
+- The last 20 versions of each note are kept in `.history/`, including deleted notes. If Claude changed a note while you were editing it, Terma asks which version to keep.
+
+Privacy and safety:
+
+- `.terma/` contains its own `.gitignore`, so **your notes are not committed**, and none of the project's files are modified. `git add -f` bypasses this, and `git clean -fdx` deletes the notes.
+- Only folders you registered in Terma get a memory. A `.terma/` folder that comes with a cloned repository is ignored until you add that folder, and Terma warns you that it already contains notes.
+- Note names cannot leave the memory folder, symbolic links are refused, and Claude's tools refuse text that looks like a key or token. This is a safety net: do not store secrets in notes.
+- What Claude reads from the notes is sent to Anthropic like the rest of your conversation.
+
+### Dropping images
+
+Drop an image (or any file) on a terminal: its escaped path is pasted at the cursor, and Claude Code attaches the image. Nothing is run. An image dragged from a web page has no path, so Terma saves a copy in `<data>/code-mode/drops/` (real images only, 20 MB at most), deleted when Terma quits.
+
 ### Cleanup and limitations
 
-Turning Code Mode off deletes `<data>/code-mode/` and closes the channel, the notifications and the badge. A socket left behind by a crash is removed at the next start.
+Turning Code Mode off deletes `<data>/code-mode/`, closes the channel, the notifications and the badge, and hides the projects. Your projects and all the notes are kept. A socket left behind by a crash is removed at the next start.
 
 Limitations:
 
@@ -89,6 +110,7 @@ Limitations:
 - Managed policies that restrict hooks (`disableAllHooks`, `allowManagedHooksOnly`) also disable this feature.
 - Interrupting Claude with Esc does not fire `Stop`: the "working" ring stays until your next prompt, or until you quit Claude and the shell prompt comes back.
 - Quota: only for claude.ai subscriptions (not API keys), and only updated while `claude` runs in a Terma pane. Claude Code may only provide the numbers after its first response in a session. Otherwise the bars keep the last known value until its reset time. A `statusLine` defined in a *project's* `.claude/settings.json` is not detected: Terma's takes precedence there while the bars are on.
+- Projects: Claude Code only, from zsh, bash or PowerShell. Removing a project from the list never deletes its folder or its notes.
 - There is no fallback on the terminal bell (BEL) for other tools yet.
 - macOS: notifications need a properly signed app. Builds are signed ad-hoc (see Build), and in development `npm run dev` takes care of it (see Development). macOS asks for permission with a banner at the first notification (for "Terma", or "Electron" in development), not with a dialog: it is easy to miss, and in development it may not show at all if macOS already knows "Electron". If no notification appears, allow them in System Settings → Notifications. If the system refuses notifications, Settings → Code Mode says so.
 - Windows, development only: toasts show once `node_modules\electron\dist\electron.exe` is pinned to Start. The installed app works out of the box.
@@ -182,14 +204,16 @@ The app menu also differs per platform: on Windows/Linux it opens from the Terma
 
 ```
 electron/          Main process (main, preload, pty-manager, updater)
-  code-mode/       Code Mode registry, local hook channel, Claude Code notifications, quota and reopening
+  code-mode/       Code Mode registry, local hook channel, Claude Code notifications, quota, reopening, projects, memory and image drop
   integrations/    Opt-in integrations (Discord Rich Presence)
 src/
-  components/      React components (TitleBar, TabBar, PaneArea, TerminalView…)
+  components/      React components (TitleBar, TabBar, PaneArea, TerminalView…), projects/ for the Projects page
   hooks/           useTabs, useSession, useUpdate, paneTree
+  projects/        Layout of the notes map
   themes/          Built-in themes + theme host (whitelist)
   styles/          global.css
 scripts/           dev.js (launcher), generate-icons.js
+tests/             Automated tests (npm test, no dependency)
 docs/              Manual test procedures
 build/             icon.svg → icon.png / icon.ico
 latest.json        Update manifest read from the main branch (see Releasing)
